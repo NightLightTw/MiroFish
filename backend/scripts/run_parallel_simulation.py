@@ -156,6 +156,7 @@ def init_logging_for_simulation(simulation_dir: str):
 
 
 from action_logger import SimulationLogManager, PlatformActionLogger
+from app.utils.cost_tracker import install_for_simulation
 
 try:
     from camel.models import ModelFactory
@@ -1536,6 +1537,7 @@ async def main():
     
     # 初始化日志配置（禁用 OASIS 日志，清理旧文件）
     init_logging_for_simulation(simulation_dir)
+    install_for_simulation(simulation_dir)  # before camel builds any model
     
     # 创建日志管理器
     log_manager = SimulationLogManager(simulation_dir)

@@ -21,6 +21,7 @@ from queue import Queue
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
+from ..utils.cost_tracker import COST_LOG_NAME, CostContext, Phase, record_span
 from ..utils.zep import (
     ZEP_HTTP_REQUEST_TIMEOUT_SECONDS,
     ZEP_INGESTION_WAIT_TIMEOUT_SECONDS,
@@ -353,6 +354,16 @@ class SimulationRunner:
             logger.error(f"加载运行状态失败: {str(e)}")
             return None
     
+    @classmethod
+    def _record_cost_span(cls, state: SimulationRunState):
+        """Write the run's wall time next to the subprocess's own cost events."""
+        ctx = CostContext(
+            Phase.SIMULATION,
+            simulation_id=state.simulation_id,
+            log_path=os.path.join(cls.RUN_STATE_DIR, state.simulation_id, COST_LOG_NAME),
+        )
+        record_span(ctx, state.started_at, state.completed_at, state.runner_status.value)
+
     @classmethod
     def _save_run_state(cls, state: SimulationRunState):
         """保存运行状态到文件"""
@@ -732,6 +743,7 @@ class SimulationRunner:
                     state.runner_status = desired_status
                     state.error = error_message
                     state.completed_at = datetime.now().isoformat()
+                    cls._record_cost_span(state)
                     cls._save_run_state(state)
                     cls._sync_simulation_status(
                         simulation_id,
@@ -1052,6 +1064,7 @@ class SimulationRunner:
                         state.twitter_running = False
                         state.reddit_running = False
                         state.completed_at = datetime.now().isoformat()
+                        cls._record_cost_span(state)
                         state.error = f"Zep图谱写入未完整完成: {error}"
                         cls._save_run_state(state)
                         cls._sync_simulation_status(
@@ -1064,6 +1077,7 @@ class SimulationRunner:
                 state.twitter_running = False
                 state.reddit_running = False
                 state.completed_at = datetime.now().isoformat()
+                cls._record_cost_span(state)
                 state.error = None
                 cls._save_run_state(state)
                 cls._sync_simulation_status(

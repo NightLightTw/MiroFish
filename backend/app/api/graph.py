@@ -14,6 +14,7 @@ from zep_cloud import NotFoundError
 from . import graph_bp
 from ..config import Config
 from ..services.ontology_generator import OntologyGenerator
+from ..utils.cost_tracker import Phase, cost_context
 from ..services.graph_builder import BatchSubmission, GraphBuilderService
 from ..services.text_processor import TextProcessor
 from ..utils.file_parser import FileParser
@@ -359,11 +360,12 @@ def generate_ontology():
         # 生成本体
         logger.info("调用 LLM 生成本体定义...")
         generator = OntologyGenerator()
-        ontology = generator.generate(
-            document_texts=document_texts,
-            simulation_requirement=simulation_requirement,
-            additional_context=additional_context if additional_context else None
-        )
+        with cost_context(Phase.ONTOLOGY, project_id=project.project_id):
+            ontology = generator.generate(
+                document_texts=document_texts,
+                simulation_requirement=simulation_requirement,
+                additional_context=additional_context if additional_context else None
+            )
         
         # 保存本体到项目
         entity_count = len(ontology.get("entity_types", []))
@@ -816,7 +818,11 @@ def _build_graph_impl():
                     )
         
         # 启动后台线程
-        thread = threading.Thread(target=build_task, daemon=True)
+        def tracked_build_task():
+            with cost_context(Phase.GRAPH_BUILD, project_id=project_id):
+                build_task()
+
+        thread = threading.Thread(target=tracked_build_task, daemon=True)
         thread.start()
         
         return jsonify({

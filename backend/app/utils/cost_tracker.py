@@ -237,6 +237,22 @@ def install_sdk_cost_capture(ctx: CostContext) -> None:
     _installed = True
 
 
+def install_for_simulation(simulation_dir: str) -> None:
+    """Entry point for the simulation scripts; the dir name is the simulation id."""
+    import os
+
+    sim_dir = os.path.abspath(simulation_dir)
+    ctx = CostContext(
+        Phase.SIMULATION,
+        simulation_id=os.path.basename(sim_dir),
+        log_path=os.path.join(sim_dir, COST_LOG_NAME),
+    )
+    try:
+        install_sdk_cost_capture(ctx)
+    except Exception as e:  # cost capture must never stop a simulation from starting
+        logger.warning("cost capture not installed: %s", e)
+
+
 # ---------- aggregation ----------
 
 

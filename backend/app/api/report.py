@@ -17,6 +17,7 @@ from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..models.project import ProjectManager, ProjectStatus
 from ..models.task import TaskManager, TaskStatus
 from ..utils.logger import get_logger
+from ..utils.cost_tracker import Phase, cost_context
 from ..utils.locale import t, get_locale, set_locale
 from ..utils.zep_lifecycle import (
     graph_lifecycle_lock,
@@ -292,7 +293,16 @@ def generate_report():
                     unregister_graph_reader(graph_id, report_id)
 
             try:
-                thread = threading.Thread(target=run_generate, daemon=True)
+                def tracked_generate():
+                    with cost_context(
+                        Phase.REPORT,
+                        project_id=project.project_id,
+                        simulation_id=simulation_id,
+                        report_id=report_id,
+                    ):
+                        run_generate()
+
+                thread = threading.Thread(target=tracked_generate, daemon=True)
                 thread.start()
             except Exception:
                 unregister_graph_reader(graph_id, report_id)
@@ -667,7 +677,8 @@ def chat_with_report_agent():
             simulation_requirement=simulation_requirement
         )
         
-        result = agent.chat(message=message, chat_history=chat_history)
+        with cost_context(Phase.REPORT_CHAT, project_id=project.project_id, simulation_id=simulation_id):
+            result = agent.chat(message=message, chat_history=chat_history)
         
         return jsonify({
             "success": True,

@@ -48,6 +48,7 @@ else:
 
 
 import re
+from app.utils.cost_tracker import install_for_simulation
 
 
 class UnicodeFormatter(logging.Formatter):
@@ -726,6 +727,7 @@ async def main():
     # 初始化日志配置（使用固定文件名，清理旧日志）
     simulation_dir = os.path.dirname(args.config) or "."
     setup_oasis_logging(os.path.join(simulation_dir, "log"))
+    install_for_simulation(simulation_dir)
     
     runner = RedditSimulationRunner(
         config_path=args.config,

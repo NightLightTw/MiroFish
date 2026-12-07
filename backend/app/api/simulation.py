@@ -20,6 +20,7 @@ from ..services.simulation_runner import (
 )
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..utils.logger import get_logger
+from ..utils.cost_tracker import Phase, cost_context
 from ..utils.locale import t, get_locale, set_locale
 from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
 from ..models.project import ProjectManager
@@ -643,7 +644,11 @@ def prepare_simulation():
                     manager._save_simulation_state(state)
         
         # 启动后台线程
-        thread = threading.Thread(target=run_prepare, daemon=True)
+        def tracked_prepare():
+            with cost_context(Phase.PREPARE, project_id=state.project_id, simulation_id=simulation_id):
+                run_prepare()
+
+        thread = threading.Thread(target=tracked_prepare, daemon=True)
         thread.start()
         
         return jsonify({
