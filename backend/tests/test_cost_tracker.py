@@ -164,3 +164,26 @@ def test_aggregate_merges_backend_and_simulation_records_per_phase():
     assert result["totals"]["cost_complete"] is False
     assert result["totals"]["duration_s"] == 50
     assert result["totals"]["calls"] == 4
+
+
+def test_parallel_profile_generation_keeps_phase_tags(project_log):
+    from app.services.oasis_profile_generator import OasisAgentProfile, OasisProfileGenerator
+
+    generator = OasisProfileGenerator.__new__(OasisProfileGenerator)
+
+    def fake_profile(entity, user_id, use_llm=True, **kwargs):
+        create_chat_completion(fake_client(usage()), model="claude-sonnet-5-5", messages=[])
+        return OasisAgentProfile(user_id, f"u{user_id}", f"u{user_id}", "bio", "persona")
+
+    generator.generate_profile_from_entity = fake_profile
+    entities = [
+        SimpleNamespace(name=f"e{i}", uuid=str(i), summary="", get_entity_type=lambda: "Person")
+        for i in range(4)
+    ]
+
+    with cost_context(Phase.PREPARE, project_id=PID, simulation_id=SID):
+        generator.generate_profiles_from_entities(entities, parallel_count=3)
+
+    calls = [r for r in read_records(str(project_log)) if r.get("model")]
+    assert len(calls) == 4
+    assert {r["phase"] for r in calls} == {"prepare"}
