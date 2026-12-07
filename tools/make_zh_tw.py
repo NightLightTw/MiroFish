@@ -7,7 +7,7 @@ src, dst = sys.argv[1], sys.argv[2]
 cc = OpenCC("s2twp")
 PLACEHOLDER = re.compile(r"\{[^{}]*\}")
 # s2twp uses programmer vocabulary; plain Taiwanese UI wording reads better here.
-OVERRIDES = {"型別": "類型", "工作臺": "工作台", "訪問我們": "造訪我們"}
+OVERRIDES = {"型別": "類型", "工作臺": "工作台", "平臺": "平台", "訪問我們": "造訪我們"}
 
 
 def convert(s: str) -> str:
