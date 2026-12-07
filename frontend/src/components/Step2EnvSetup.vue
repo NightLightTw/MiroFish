@@ -634,6 +634,7 @@
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import {
   prepareSimulation,
   getPrepareStatus,
@@ -661,6 +662,7 @@ const currentStage = ref('')
 const progressMessage = ref('')
 const profiles = ref([])
 const entityTypes = ref([])
+const route = useRoute()
 const expectedTotal = ref(null)
 const simulationConfig = ref(null)
 const selectedProfile = ref(null)
@@ -791,10 +793,12 @@ const startPrepareSimulation = async () => {
   emit('update-status', 'processing')
   
   try {
+    const pickedTypes = (route.query.types || '').split(',').filter(Boolean)
     const res = await prepareSimulation({
       simulation_id: props.simulationId,
       use_llm_for_profiles: true,
-      parallel_profile_count: 5
+      parallel_profile_count: 5,
+      ...(pickedTypes.length ? { entity_types: pickedTypes } : {})
     })
     
     if (res.success && res.data) {

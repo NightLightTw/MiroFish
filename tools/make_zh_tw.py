@@ -6,9 +6,18 @@ from opencc import OpenCC
 src, dst = sys.argv[1], sys.argv[2]
 cc = OpenCC("s2twp")
 PLACEHOLDER = re.compile(r"\{[^{}]*\}")
+# s2twp uses programmer vocabulary; plain Taiwanese UI wording reads better here.
+OVERRIDES = {"型別": "類型", "工作臺": "工作台", "訪問我們": "造訪我們"}
 
 
 def convert(s: str) -> str:
+    out = _convert(s)
+    for old, new in OVERRIDES.items():
+        out = out.replace(old, new)
+    return out
+
+
+def _convert(s: str) -> str:
     parts = PLACEHOLDER.split(s)
     holes = PLACEHOLDER.findall(s)
     out = cc.convert(parts[0])

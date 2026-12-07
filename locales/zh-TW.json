@@ -30,7 +30,7 @@
     "description": "MiroFish - 社交媒體輿論模擬系統"
   },
   "nav": {
-    "visitGithub": "訪問我們的Github主頁"
+    "visitGithub": "造訪我們的Github主頁"
   },
   "home": {
     "tagline": "簡潔通用的群體智慧引擎",
@@ -74,7 +74,7 @@
   "main": {
     "layoutGraph": "圖譜",
     "layoutSplit": "雙欄",
-    "layoutWorkbench": "工作臺",
+    "layoutWorkbench": "工作台",
     "stepNames": [
       "圖譜構建",
       "環境搭建",
@@ -94,14 +94,17 @@
     "graphRagDesc": "基於生成的本體，將文件自動分塊後呼叫 Zep 構建知識圖譜，提取實體和關係，並形成時序記憶與社群摘要",
     "entityNodes": "實體節點",
     "relationEdges": "關係邊",
-    "schemaTypes": "SCHEMA型別",
+    "schemaTypes": "SCHEMA類型",
     "buildComplete": "構建完成",
     "buildCompleteDesc": "圖譜構建已完成，請進入下一步進行模擬環境搭建",
     "inProgress": "進行中",
     "creating": "建立中...",
     "enterEnvSetup": "進入環境搭建",
     "createSimulationFailed": "建立模擬失敗: {error}",
-    "createSimulationException": "建立模擬異常: {error}"
+    "createSimulationException": "建立模擬異常: {error}",
+    "agentTypesTitle": "選擇要當模擬角色的類型",
+    "agentTypesHint": "公司、產品、平臺類預設不勾選，避免它們像人一樣發文。",
+    "agentTypeCount": "{count} 個"
   },
   "step2": {
     "simInstanceInit": "模擬例項初始化",
@@ -362,7 +365,7 @@
     "noMatchingEntities": "沒有找到符合條件的實體",
     "maxRoundsPositive": "max_rounds 必須是正整數",
     "maxRoundsInvalid": "max_rounds 必須是有效的整數",
-    "invalidPlatform": "無效的平臺型別: {platform}，可選: twitter/reddit/parallel",
+    "invalidPlatform": "無效的平臺類型: {platform}，可選: twitter/reddit/parallel",
     "simRunningForceHint": "模擬正在執行中，請先呼叫 /stop 介面停止，或使用 force=true 強制重新開始",
     "simNotReady": "模擬未準備好，當前狀態: {status}，請先呼叫 /prepare 介面",
     "graphIdRequiredForMemory": "啟用圖譜記憶更新需要有效的 graph_id，請確保專案已構建圖譜",
@@ -499,7 +502,7 @@
     "prepareTaskStarted": "準備任務已啟動",
     "prepareTaskId": "  └─ Task ID: {taskId}",
     "zepEntitiesFound": "從Zep圖譜讀取到 {count} 個實體",
-    "entityTypes": "  └─ 實體型別: {types}",
+    "entityTypes": "  └─ 實體類型: {types}",
     "startPollingProgress": "開始輪詢準備進度...",
     "prepareFailed": "準備失敗: {error}",
     "prepareException": "準備異常: {error}",
@@ -638,8 +641,8 @@
     "fetchingNodeEdges": "獲取節點 {uuid}... 的相關邊",
     "foundNodeEdges": "找到 {count} 條與節點相關的邊",
     "fetchNodeEdgesFailed": "獲取節點邊失敗: {error}",
-    "fetchingEntitiesByType": "獲取型別為 {type} 的實體...",
-    "foundEntitiesByType": "找到 {count} 個 {type} 型別的實體",
+    "fetchingEntitiesByType": "獲取類型為 {type} 的實體...",
+    "foundEntitiesByType": "找到 {count} 個 {type} 類型的實體",
     "fetchingEntitySummary": "獲取實體 {name} 的關係摘要...",
     "fetchingGraphStats": "獲取圖譜 {graphId} 的統計資訊...",
     "fetchingSimContext": "獲取模擬上下文: {requirement}...",

@@ -158,9 +158,18 @@
         <div class="card-content">
           <p class="api-note">POST /api/simulation/create</p>
           <p class="description">{{ $t('step1.buildCompleteDesc') }}</p>
+          <div v-if="agentTypeOptions.length" class="agent-type-picker">
+            <p class="picker-title">{{ $t('step1.agentTypesTitle') }}</p>
+            <p class="picker-hint">{{ $t('step1.agentTypesHint') }}</p>
+            <label v-for="opt in agentTypeOptions" :key="opt.name" class="picker-option">
+              <input type="checkbox" :value="opt.name" v-model="selectedAgentTypes" />
+              <span class="picker-name">{{ opt.name }}</span>
+              <span class="picker-count">{{ $t('step1.agentTypeCount', { count: opt.count }) }}</span>
+            </label>
+          </div>
           <button 
             class="action-btn" 
-            :disabled="currentPhase < 2 || creatingSimulation"
+            :disabled="currentPhase < 2 || creatingSimulation || (agentTypeOptions.length > 0 && selectedAgentTypes.length === 0)"
             @click="handleEnterEnvSetup"
           >
             <span v-if="creatingSimulation" class="spinner-sm"></span>
@@ -210,6 +219,26 @@ const selectedOntologyItem = ref(null)
 const logContent = ref(null)
 const creatingSimulation = ref(false)
 
+// Entity types that become simulation agents. Organizations, products and platforms are
+// unchecked by default: they would otherwise post as if they were people.
+const NON_AGENT_TYPE = /organization|product|platform|company|brand|service/i
+const agentTypeOptions = computed(() => {
+  const counts = {}
+  for (const node of props.graphData?.nodes || []) {
+    const type = node.labels?.find(l => l !== 'Entity')
+    if (type) counts[type] = (counts[type] || 0) + 1
+  }
+  return (props.projectData?.ontology?.entity_types || [])
+    .map(e => ({ name: e.name, count: counts[e.name] || 0 }))
+    .filter(opt => opt.count > 0)
+})
+const selectedAgentTypes = ref([])
+watch(agentTypeOptions, (opts) => {
+  if (selectedAgentTypes.value.length === 0) {
+    selectedAgentTypes.value = opts.filter(o => !NON_AGENT_TYPE.test(o.name)).map(o => o.name)
+  }
+}, { immediate: true })
+
 // 进入环境搭建 - 创建 simulation 并跳转
 const handleEnterEnvSetup = async () => {
   if (!props.projectData?.project_id || !props.projectData?.graph_id) {
@@ -231,7 +260,8 @@ const handleEnterEnvSetup = async () => {
       // 跳转到 simulation 页面
       router.push({
         name: 'Simulation',
-        params: { simulationId: res.data.simulation_id }
+        params: { simulationId: res.data.simulation_id },
+        query: selectedAgentTypes.value.length ? { types: selectedAgentTypes.value.join(',') } : {}
       })
     } else {
       console.error('创建模拟失败:', res.error)
@@ -410,6 +440,42 @@ watch(() => props.systemLogs.length, () => {
 }
 
 /* Ontology Detail Overlay */
+.agent-type-picker {
+  margin: 12px 0 16px;
+  padding: 12px;
+  border: 1px solid #EAEAEA;
+  border-radius: 6px;
+}
+
+.picker-title {
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+
+.picker-hint {
+  font-size: 12px;
+  color: #888;
+  margin: 0 0 8px;
+}
+
+.picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.picker-name {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.picker-count {
+  color: #888;
+  margin-left: auto;
+}
+
 .ontology-detail-overlay {
     position: absolute;
     top: 60px; /* Below header roughly */

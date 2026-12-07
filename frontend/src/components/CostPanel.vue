@@ -1,11 +1,14 @@
 <template>
   <div class="cost-panel">
-    <div class="cost-header">
-      <span class="cost-icon">◇</span>
+    <div class="cost-header" role="button" :aria-expanded="expanded" @click="toggle">
+      <span class="cost-icon">{{ expanded ? '▾' : '▸' }}</span>
       <span class="cost-title">{{ $t('cost.title') }}</span>
-      <button class="cost-refresh" @click="load" :disabled="loading" :title="$t('cost.refresh')">↻</button>
+      <span v-if="cost && cost.phases.length" class="cost-summary">
+        {{ formatUsd(cost.totals) }} · {{ formatDuration(cost.totals.duration_s) }}
+      </span>
+      <button class="cost-refresh" @click.stop="load" :disabled="loading" :title="$t('cost.refresh')">↻</button>
     </div>
-    <div class="cost-body">
+    <div v-if="expanded" class="cost-body">
       <div v-if="error" class="cost-empty">{{ error }}</div>
       <div v-else-if="!cost || !cost.phases.length" class="cost-empty">{{ $t('cost.empty') }}</div>
       <table v-else class="cost-table">
@@ -51,6 +54,12 @@ const props = defineProps({ projectId: String })
 const cost = ref(null)
 const error = ref('')
 const loading = ref(false)
+const expanded = ref(localStorage.getItem('costPanelExpanded') === '1')
+
+const toggle = () => {
+  expanded.value = !expanded.value
+  localStorage.setItem('costPanelExpanded', expanded.value ? '1' : '0')
+}
 
 const load = async () => {
   // 新建项目时 id 还是 'new'，等拿到真实 id 再查
@@ -91,7 +100,14 @@ watch(() => props.projectId, load, { immediate: true })
   align-items: center;
   gap: 10px;
   padding: 12px 24px;
-  border-bottom: 1px solid #E0E0E0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cost-summary {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+  color: #666;
 }
 
 .cost-icon {
@@ -112,6 +128,9 @@ watch(() => props.projectId, load, { immediate: true })
 }
 
 .cost-body {
+  border-top: 1px solid #E0E0E0;
+  max-height: 40vh;
+  overflow-y: auto;
   padding: 12px 24px 16px;
   font-size: 0.8rem;
 }
