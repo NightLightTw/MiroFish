@@ -1,0 +1,165 @@
+<template>
+  <div class="cost-panel">
+    <div class="cost-header">
+      <span class="cost-icon">◇</span>
+      <span class="cost-title">{{ $t('cost.title') }}</span>
+      <button class="cost-refresh" @click="load" :disabled="loading" :title="$t('cost.refresh')">↻</button>
+    </div>
+    <div class="cost-body">
+      <div v-if="error" class="cost-empty">{{ error }}</div>
+      <div v-else-if="!cost || !cost.phases.length" class="cost-empty">{{ $t('cost.empty') }}</div>
+      <table v-else class="cost-table">
+        <thead>
+          <tr>
+            <th>{{ $t('cost.phase') }}</th>
+            <th>{{ $t('cost.tokens') }}</th>
+            <th>{{ $t('cost.usd') }}</th>
+            <th>{{ $t('cost.duration') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="row in cost.phases" :key="row.phase + (row.simulation_id || '')">
+            <td>
+              {{ $t(`cost.phases.${row.phase}`) }}
+              <span v-if="row.simulation_id" class="cost-sim">{{ row.simulation_id }}</span>
+            </td>
+            <td>{{ row.prompt_tokens }} / {{ row.completion_tokens }}</td>
+            <td>{{ formatUsd(row) }}</td>
+            <td>{{ formatDuration(row.duration_s) }}</td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td>{{ $t('cost.total') }}</td>
+            <td>{{ cost.totals.prompt_tokens }} / {{ cost.totals.completion_tokens }}</td>
+            <td>{{ formatUsd(cost.totals) }}</td>
+            <td>{{ formatDuration(cost.totals.duration_s) }}</td>
+          </tr>
+        </tfoot>
+      </table>
+      <div v-if="cost && !cost.totals.cost_complete" class="cost-note">{{ $t('cost.incompleteHint') }}</div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, watch } from 'vue'
+import { getProjectCost } from '../api/cost'
+
+const props = defineProps({ projectId: String })
+
+const cost = ref(null)
+const error = ref('')
+const loading = ref(false)
+
+const load = async () => {
+  // 新建项目时 id 还是 'new'，等拿到真实 id 再查
+  if (!/^proj_/.test(props.projectId || '')) return
+  loading.value = true
+  try {
+    const res = await getProjectCost(props.projectId)
+    cost.value = res.data
+    error.value = ''
+  } catch (e) {
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+
+const formatUsd = (row) => {
+  const amount = `$${row.cost_usd.toFixed(4)}`
+  return row.cost_complete ? amount : `≥ ${amount} *`
+}
+
+const formatDuration = (s) => {
+  const total = Math.round(s)
+  return total < 60 ? `${total}s` : `${Math.floor(total / 60)}m ${total % 60}s`
+}
+
+watch(() => props.projectId, load, { immediate: true })
+</script>
+
+<style scoped>
+.cost-panel {
+  border-top: 1px solid #E0E0E0;
+  background: #FAFAFA;
+}
+
+.cost-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 24px;
+  border-bottom: 1px solid #E0E0E0;
+}
+
+.cost-icon {
+  color: #FF6B35;
+}
+
+.cost-title {
+  font-size: 0.85rem;
+  font-weight: 600;
+  flex: 1;
+}
+
+.cost-refresh {
+  border: none;
+  background: none;
+  cursor: pointer;
+  color: #666;
+}
+
+.cost-body {
+  padding: 12px 24px 16px;
+  font-size: 0.8rem;
+}
+
+.cost-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.cost-table th {
+  color: #999;
+  font-weight: 400;
+  text-align: right;
+  padding: 4px 0;
+}
+
+.cost-table td {
+  text-align: right;
+  padding: 6px 0;
+  border-bottom: 1px dashed #E0E0E0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.75rem;
+}
+
+.cost-table th:first-child,
+.cost-table td:first-child {
+  text-align: left;
+  font-family: inherit;
+}
+
+.cost-table tfoot td {
+  font-weight: 600;
+  border-bottom: none;
+}
+
+.cost-sim {
+  display: block;
+  color: #999;
+  font-size: 0.7rem;
+}
+
+.cost-empty,
+.cost-note {
+  color: #999;
+}
+
+.cost-note {
+  margin-top: 8px;
+  font-size: 0.7rem;
+}
+</style>

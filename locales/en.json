@@ -663,5 +663,24 @@
     "llmSelectAgentFailed": "LLM agent selection failed, using default selection: {error}",
     "generateInterviewQuestionsFailed": "Failed to generate interview questions: {error}",
     "generateInterviewSummaryFailed": "Failed to generate interview summary: {error}"
+  },
+  "cost": {
+    "title": "Cost & Time",
+    "refresh": "Refresh",
+    "empty": "No cost recorded yet",
+    "phase": "Phase",
+    "tokens": "Tokens (in / out)",
+    "usd": "Cost (USD)",
+    "duration": "Duration",
+    "total": "Total",
+    "incompleteHint": "* Some calls used a model with no known price, so the cost is a lower bound.",
+    "phases": {
+      "ontology": "Ontology",
+      "graph_build": "Graph build",
+      "prepare": "Prepare (profiles & config)",
+      "simulation": "Simulation run",
+      "report": "Report",
+      "report_chat": "Report chat"
+    }
   }
 }

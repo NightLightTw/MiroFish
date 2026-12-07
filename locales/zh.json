@@ -663,5 +663,24 @@
     "llmSelectAgentFailed": "LLM选择Agent失败，使用默认选择: {error}",
     "generateInterviewQuestionsFailed": "生成采访问题失败: {error}",
     "generateInterviewSummaryFailed": "生成采访摘要失败: {error}"
+  },
+  "cost": {
+    "title": "花費與耗時",
+    "refresh": "重新整理",
+    "empty": "尚無花費紀錄",
+    "phase": "階段",
+    "tokens": "Token（輸入 / 輸出）",
+    "usd": "花費 (USD)",
+    "duration": "耗時",
+    "total": "合計",
+    "incompleteHint": "* 部分呼叫的模型沒有價格資料，花費為下限值。",
+    "phases": {
+      "ontology": "本體生成",
+      "graph_build": "圖譜建構",
+      "prepare": "環境準備（人設與設定）",
+      "simulation": "模擬執行",
+      "report": "報告生成",
+      "report_chat": "報告對話"
+    }
   }
 }
