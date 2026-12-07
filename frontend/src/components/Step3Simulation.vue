@@ -688,10 +688,34 @@ watch(() => props.systemLogs?.length, () => {
   })
 })
 
+// Reopening this page must not force-restart (and re-bill) a run that already exists.
+const attachOrStart = async () => {
+  let existing = null
+  try {
+    const res = await getRunStatus(props.simulationId)
+    if (res.success && res.data && res.data.runner_status && res.data.runner_status !== 'idle') {
+      existing = res.data
+    }
+  } catch (err) {
+    console.warn('获取运行状态失败:', err)
+  }
+  if (!existing) {
+    doStartSimulation()
+    return
+  }
+  phase.value = 1
+  runStatus.value = existing
+  emit('update-status', 'processing')
+  startStatusPolling()
+  startDetailPolling()
+  fetchRunStatus()
+  fetchRunStatusDetail()
+}
+
 onMounted(() => {
   addLog(t('log.step3Init'))
   if (props.simulationId) {
-    doStartSimulation()
+    attachOrStart()
   }
 })
 
