@@ -161,6 +161,7 @@ from app.utils.cost_tracker import install_for_simulation
 try:
     from camel.models import ModelFactory
     from camel.types import ModelPlatformType
+    from app.utils.agent_memory import bound_agent_memory
     import oasis
     from oasis import (
         ActionType,
@@ -1141,6 +1142,7 @@ async def run_twitter_simulation(
         model=model,
         available_actions=TWITTER_ACTIONS,
     )
+    bound_agent_memory(result.agent_graph)
     
     # 从配置文件获取 Agent 真实名称映射（使用 entity_name 而非默认的 Agent_X）
     agent_names = get_agent_names_from_config(config)
@@ -1332,6 +1334,7 @@ async def run_reddit_simulation(
         model=model,
         available_actions=REDDIT_ACTIONS,
     )
+    bound_agent_memory(result.agent_graph)
     
     # 从配置文件获取 Agent 真实名称映射（使用 entity_name 而非默认的 Agent_X）
     agent_names = get_agent_names_from_config(config)

@@ -119,6 +119,7 @@ def setup_oasis_logging(log_dir: str):
 try:
     from camel.models import ModelFactory
     from camel.types import ModelPlatformType
+    from app.utils.agent_memory import bound_agent_memory
     import oasis
     from oasis import (
         ActionType,
@@ -568,6 +569,7 @@ class RedditSimulationRunner:
             model=model,
             available_actions=self.AVAILABLE_ACTIONS,
         )
+        bound_agent_memory(self.agent_graph)
         
         db_path = self._get_db_path()
         if os.path.exists(db_path):
