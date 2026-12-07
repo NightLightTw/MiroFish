@@ -5,6 +5,7 @@ import pytest
 from app.utils.openai_chat_compat import (
     create_chat_completion,
     extract_chat_completion_text,
+    is_anthropic_direct,
     is_gpt5_family,
 )
 
@@ -72,6 +73,38 @@ def test_legacy_model_preserves_original_request_shape():
             "response_format": {"type": "json_object"},
         }
     ]
+
+
+def test_anthropic_direct_claude_drops_temperature_and_json_mode():
+    recorder = CompletionRecorder()
+    messages = [{"role": "user", "content": "hello"}]
+
+    create_chat_completion(
+        client_for(recorder),
+        model="claude-sonnet-5-5",
+        messages=messages,
+        temperature=0.7,
+        max_tokens=456,
+        response_format={"type": "json_object"},
+    )
+
+    assert recorder.calls == [
+        {"model": "claude-sonnet-5-5", "messages": messages, "max_tokens": 456}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("claude-sonnet-5-5", True),
+        (" Claude-Haiku-5-5 ", True),
+        ("anthropic/claude-sonnet-5.5", False),
+        ("gpt-4.1", False),
+        (None, False),
+    ],
+)
+def test_anthropic_direct_detection(model, expected):
+    assert is_anthropic_direct(model) is expected
 
 
 def test_provider_error_is_propagated_without_guessing_or_retrying():

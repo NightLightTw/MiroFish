@@ -17,6 +17,17 @@ def is_gpt5_family(model: Optional[str]) -> bool:
     return model.strip().lower().startswith("gpt-5")
 
 
+def is_anthropic_direct(model: Optional[str]) -> bool:
+    """Return True for bare Claude IDs (Anthropic's own OpenAI-compatible endpoint).
+
+    Routed IDs such as OpenRouter's "anthropic/claude-..." are not matched:
+    those routers accept temperature and JSON mode themselves.
+    """
+    if not model:
+        return False
+    return model.strip().lower().startswith("claude")
+
+
 def create_chat_completion(
     client: Any,
     *,
@@ -32,7 +43,10 @@ def create_chat_completion(
     Compatibility strategy:
     - For GPT-5 family, avoid sending temperature by default.
     - For token limit, use `max_completion_tokens` on GPT-5, `max_tokens` otherwise.
-    - Preserve the legacy request shape for every non-GPT-5 model/provider.
+    - For Claude on Anthropic's endpoint, send neither temperature (rejected as
+      deprecated) nor JSON-object mode (only strict json_schema is accepted);
+      callers already ask for JSON in the prompt and parse the text.
+    - Preserve the legacy request shape for every other model/provider.
     - Propagate provider errors unchanged instead of guessing from message text.
     """
     kwargs: Dict[str, Any] = {
@@ -40,12 +54,13 @@ def create_chat_completion(
         "messages": messages,
     }
 
-    if response_format is not None:
+    gpt5_family = is_gpt5_family(model)
+    anthropic_direct = is_anthropic_direct(model)
+
+    if response_format is not None and not anthropic_direct:
         kwargs["response_format"] = response_format
 
-    gpt5_family = is_gpt5_family(model)
-
-    if temperature is not None and not gpt5_family:
+    if temperature is not None and not gpt5_family and not anthropic_direct:
         kwargs["temperature"] = temperature
 
     if max_tokens is not None:
