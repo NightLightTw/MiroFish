@@ -671,7 +671,8 @@ class SimulationConfigGenerator:
             f"- {t}: {', '.join(examples)}" 
             for t, examples in type_examples.items()
         ])
-        
+        poster_names = "\n".join(f"- {e.name} ({e.get_entity_type() or 'Unknown'})" for e in entities)
+
         # 使用配置的上下文截断长度
         context_truncated = context[:self.EVENT_CONFIG_CONTEXT_LENGTH]
         
@@ -684,11 +685,15 @@ class SimulationConfigGenerator:
 ## 可用实体类型及示例
 {type_info}
 
+## 可发帖的 Agent（poster_name 必须从这里原样选择）
+{poster_names}
+
 ## 任务
 请生成事件配置JSON：
 - 提取热点话题关键词
 - 描述舆论发展方向
-- 设计初始帖子内容，**每个帖子必须指定 poster_type（发布者类型）**
+- 设计初始帖子内容，**每个帖子必须指定 poster_type（发布者类型）和 poster_name（发布者名称）**
+- 帖子内容若写的是某个具体人物的背景或立场，poster_name 必须是那个人物，不能写成同类型的其他人
 
 **重要**: poster_type 必须从上面的"可用实体类型"中选择，这样初始帖子才能分配给合适的 Agent 发布。
 例如：官方声明应由 Official/University 类型发布，新闻由 MediaOutlet 发布，学生观点由 Student 发布。
@@ -698,14 +703,14 @@ class SimulationConfigGenerator:
     "hot_topics": ["关键词1", "关键词2", ...],
     "narrative_direction": "<舆论发展方向描述>",
     "initial_posts": [
-        {{"content": "帖子内容", "poster_type": "实体类型（必须从可用类型中选择）"}},
+        {{"content": "帖子内容", "poster_type": "实体类型（必须从可用类型中选择）", "poster_name": "发布者名称（必须从可发帖的 Agent 中原样选择）"}},
         ...
     ],
     "reasoning": "<简要说明>"
 }}"""
 
         system_prompt = "你是舆论分析专家。返回纯JSON格式。注意 poster_type 必须精确匹配可用实体类型。"
-        system_prompt = f"{system_prompt}\n\n{get_language_instruction()}\nIMPORTANT: The 'poster_type' field value MUST be in English PascalCase exactly matching the available entity types. Only 'content', 'narrative_direction', 'hot_topics' and 'reasoning' fields should use the specified language."
+        system_prompt = f"{system_prompt}\n\n{get_language_instruction()}\nIMPORTANT: The 'poster_type' field value MUST be in English PascalCase exactly matching the available entity types. The 'poster_name' field MUST copy an agent name exactly as listed. Only 'content', 'narrative_direction', 'hot_topics' and 'reasoning' fields should use the specified language."
 
         try:
             return self._call_llm_with_retry(prompt, system_prompt)
@@ -760,6 +765,8 @@ class SimulationConfigGenerator:
             "person": ["person", "student", "alumni"],
         }
         
+        agents_by_name = {agent.entity_name.strip(): agent for agent in agent_configs}
+
         # 记录每种类型已使用的 agent 索引，避免重复使用同一个 agent
         used_indices: Dict[str, int] = {}
         
@@ -770,9 +777,13 @@ class SimulationConfigGenerator:
             
             # 尝试找到匹配的 agent
             matched_agent_id = None
-            
+
+            # 0. A post written in one person's voice goes to that person, not the next agent of its type.
+            named = agents_by_name.get((post.get("poster_name") or "").strip())
+            if named is not None:
+                matched_agent_id = named.agent_id
             # 1. 直接匹配
-            if poster_type in agents_by_type:
+            elif poster_type in agents_by_type:
                 agents = agents_by_type[poster_type]
                 idx = used_indices.get(poster_type, 0) % len(agents)
                 matched_agent_id = agents[idx].agent_id
@@ -804,6 +815,7 @@ class SimulationConfigGenerator:
             updated_posts.append({
                 "content": content,
                 "poster_type": post.get("poster_type", "Unknown"),
+                "poster_name": post.get("poster_name"),
                 "poster_agent_id": matched_agent_id
             })
             
