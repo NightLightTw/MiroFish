@@ -88,6 +88,13 @@ def _contains_additional_json_container(content: str) -> bool:
     return False
 
 
+def _was_cut_off(response: Any) -> bool:
+    """True when the provider stopped at the output token limit, not at the end."""
+
+    choices = getattr(response, "choices", None) or []
+    return bool(choices) and getattr(choices[0], "finish_reason", None) == "length"
+
+
 class LLMClient:
     """LLM客户端"""
     
@@ -146,6 +153,9 @@ class LLMClient:
             
         Returns:
             模型响应文本
+
+        Raises:
+            LLMResponseError: 去掉输出上限重试一次后，响应仍被截断
         """
         response = self._create_completion(
             messages=messages,
@@ -153,6 +163,23 @@ class LLMClient:
             max_tokens=max_tokens,
             response_format=response_format,
         )
+        if _was_cut_off(response) and max_tokens is not None:
+            # 截断多半来自调用方给的上限：同 chat_json，去掉上限重试一次
+            logger.warning(
+                "LLM reply hit the %s-token output cap; retrying without a cap",
+                max_tokens,
+            )
+            response = self._create_completion(
+                messages=messages,
+                temperature=temperature,
+                max_tokens=None,
+                response_format=response_format,
+            )
+        if _was_cut_off(response):
+            raise LLMResponseError(
+                "LLM reply was cut off at the output token limit",
+                finish_reason="length",
+            )
         content = extract_chat_completion_text(response)
         return _clean_chat_text(content)
     

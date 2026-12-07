@@ -19,7 +19,7 @@ from datetime import datetime
 from enum import Enum
 
 from ..config import Config
-from ..utils.llm_client import LLMClient
+from ..utils.llm_client import LLMClient, LLMResponseError
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, t
 from .zep_tools import (
@@ -828,6 +828,14 @@ REACT_TOOL_LIMIT_MSG = (
 
 REACT_UNUSED_TOOLS_HINT = "\n💡 你还没有使用过: {unused_list}，建议尝试不同工具获取多角度信息"
 
+REACT_BAD_TOOL_MARKUP_MSG = (
+    "【格式错误】你的回复包含无法解析的工具调用标记，没有被执行，也不会被当作章节内容。\n"
+    "每次回复只能做以下两件事之一：\n"
+    '- 调用一个工具：<tool_call>{"name": "工具名称", "parameters": {"参数名": "参数值"}}</tool_call>\n'
+    "- 输出最终内容（以 'Final Answer:' 开头，不要包含任何工具调用标记）\n"
+    "请重新回复。"
+)
+
 REACT_FORCE_FINAL_MSG = "已达到工具调用限制，请直接输出 Final Answer: 并生成章节内容。"
 
 # ── Chat prompt ──
@@ -880,6 +888,9 @@ class ReportAgent:
     
     # 最大工具调用次数（每个章节）
     MAX_TOOL_CALLS_PER_SECTION = 5
+
+    # 章节写作单次响应的输出上限：约 3000 个中文字的章节就会超过 4096 tokens
+    SECTION_MAX_TOKENS = 8192
     
     # 最大反思轮数
     MAX_REFLECTION_ROUNDS = 3
@@ -1070,13 +1081,43 @@ class ReportAgent:
     # 合法的工具名称集合，用于裸 JSON 兜底解析时校验
     VALID_TOOL_NAMES = {"insight_forge", "panorama_search", "quick_search", "interview_agents"}
 
+    _INVOKE_RE = re.compile(
+        r'<(?:antml:)?invoke\s+name="([^"]+)"\s*>(.*?)(?=<(?:antml:)?invoke\b|</(?:antml:)?invoke>|\Z)',
+        re.DOTALL,
+    )
+    _INVOKE_PARAM_RE = re.compile(
+        r'<(?:antml:)?parameter\s+name="([^"]+)"\s*>(.*?)</(?:antml:)?parameter>',
+        re.DOTALL,
+    )
+    _TOOL_MARKUP_RE = re.compile(
+        r'</?(?:antml:)?(?:tool_call|invoke|parameter|function_calls)\b', re.IGNORECASE
+    )
+
+    @classmethod
+    def _has_tool_markup(cls, text: str) -> bool:
+        """工具调用标记（哪怕残缺）不是章节正文"""
+        return bool(cls._TOOL_MARKUP_RE.search(text))
+
+    def _section_chat(self, messages: List[Dict[str, str]]) -> Optional[str]:
+        """章节写作的一次 LLM 调用；被截断的响应不是章节内容，按无响应处理"""
+        try:
+            return self.llm.chat(
+                messages=messages,
+                temperature=0.5,
+                max_tokens=self.SECTION_MAX_TOKENS,
+            )
+        except LLMResponseError as error:
+            logger.warning(f"Section reply unusable: {error}")
+            return None
+
     def _parse_tool_calls(self, response: str) -> List[Dict[str, Any]]:
         """
         从LLM响应中解析工具调用
 
         支持的格式（按优先级）：
         1. <tool_call>{"name": "tool_name", "parameters": {...}}</tool_call>
-        2. 裸 JSON（响应整体或单行就是一个工具调用 JSON）
+        2. <invoke name="tool_name"><parameter name="key">value</parameter></invoke>
+        3. 裸 JSON（响应整体或单行就是一个工具调用 JSON）
         """
         tool_calls = []
 
@@ -1092,8 +1133,24 @@ class ReportAgent:
         if tool_calls:
             return tool_calls
 
-        # 格式2: 兜底 - LLM 直接输出裸 JSON（没包 <tool_call> 标签）
-        # 只在格式1未匹配时尝试，避免误匹配正文中的 JSON
+        # 格式2: Claude 偶尔会改用它原生的 <invoke> 写法；参数值一律是字符串。
+        # 没写 </invoke> 的调用以下一个 <invoke> 或文本结尾为界。
+        for match in self._INVOKE_RE.finditer(response):
+            call_data = {
+                "name": match.group(1),
+                "parameters": {
+                    key: value.strip()
+                    for key, value in self._INVOKE_PARAM_RE.findall(match.group(2))
+                },
+            }
+            if self._is_valid_tool_call(call_data):
+                tool_calls.append(call_data)
+
+        if tool_calls:
+            return tool_calls
+
+        # 格式3: 兜底 - LLM 直接输出裸 JSON（没包 <tool_call> 标签）
+        # 只在前两种格式未匹配时尝试，避免误匹配正文中的 JSON
         stripped = response.strip()
         if stripped.startswith('{') and stripped.endswith('}'):
             try:
@@ -1341,13 +1398,9 @@ class ReportAgent:
                 )
             
             # 调用LLM
-            response = self.llm.chat(
-                messages=messages,
-                temperature=0.5,
-                max_tokens=4096
-            )
+            response = self._section_chat(messages)
 
-            # 检查 LLM 返回是否为 None（API 异常或内容为空）
+            # 检查 LLM 返回是否为 None（API 异常、内容为空或被截断）
             if response is None:
                 logger.warning(t('report.sectionIterNone', title=section.title, iteration=iteration + 1))
                 # 如果还有迭代次数，添加消息并重试
@@ -1410,6 +1463,15 @@ class ReportAgent:
                     has_tool_calls=has_tool_calls,
                     has_final_answer=has_final_answer
                 )
+
+            # ── 无法解析的工具调用标记：既不能执行，也不能当作章节正文 ──
+            if not has_tool_calls and self._has_tool_markup(response):
+                messages.append({
+                    "role": "assistant",
+                    "content": ReportAgent._strip_fake_tool_results(response),
+                })
+                messages.append({"role": "user", "content": REACT_BAD_TOOL_MARKUP_MSG})
+                continue
 
             # ── 情况1：LLM 输出了 Final Answer ──
             if has_final_answer:
@@ -1547,14 +1609,10 @@ class ReportAgent:
         logger.warning(t('report.sectionMaxIter', title=section.title))
         messages.append({"role": "user", "content": REACT_FORCE_FINAL_MSG})
         
-        response = self.llm.chat(
-            messages=messages,
-            temperature=0.5,
-            max_tokens=4096
-        )
+        response = self._section_chat(messages)
 
-        # 检查强制收尾时 LLM 返回是否为 None
-        if response is None:
+        # 强制收尾仍拿不到正文（None，或还在输出工具调用标记）
+        if response is None or self._has_tool_markup(response):
             logger.error(t('report.sectionForceFailed', title=section.title))
             final_answer = t('report.sectionGenFailedContent')
         elif "Final Answer:" in response:
