@@ -406,8 +406,6 @@
             </div>
           </div>
         </div>
-
-        <CostPanel :project-id="currentProjectId" />
       </div>
     </div>
   </div>
@@ -419,7 +417,6 @@ import { useRoute, useRouter } from 'vue-router'
 import { generateOntology, getProject, buildGraph, getTaskStatus, getGraphData } from '../api/graph'
 import { getPendingUpload, clearPendingUpload } from '../store/pendingUpload'
 import * as d3 from 'd3'
-import CostPanel from '../components/CostPanel.vue'
 
 const route = useRoute()
 const router = useRouter()

@@ -71,6 +71,7 @@
           @next-step="handleNextStep"
           @add-log="addLog"
         />
+        <CostPanel v-if="currentProjectId && currentProjectId !== 'new'" :project-id="currentProjectId" />
       </div>
     </main>
   </div>
@@ -86,6 +87,7 @@ import Step2EnvSetup from '../components/Step2EnvSetup.vue'
 import { generateOntology, getProject, buildGraph, getTaskStatus, getGraphData } from '../api/graph'
 import { getPendingUpload, clearPendingUpload } from '../store/pendingUpload'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
+import CostPanel from '../components/CostPanel.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -546,6 +548,16 @@ onUnmounted(() => {
   overflow: hidden;
   transition: width 0.4s cubic-bezier(0.25, 0.8, 0.25, 1), opacity 0.3s ease, transform 0.3s ease;
   will-change: width, opacity, transform;
+}
+
+.panel-wrapper.right {
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-wrapper.right > :first-child {
+  flex: 1;
+  min-height: 0;
 }
 
 .panel-wrapper.left {
