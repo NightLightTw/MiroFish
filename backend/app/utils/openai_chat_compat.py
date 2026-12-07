@@ -7,7 +7,10 @@ gracefully adapting request parameters for GPT-5 family models.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Dict, List, Optional
+
+from .cost_tracker import record_usage
 
 
 def is_gpt5_family(model: Optional[str]) -> bool:
@@ -69,7 +72,10 @@ def create_chat_completion(
         else:
             kwargs["max_tokens"] = max_tokens
 
-    return client.chat.completions.create(**kwargs)
+    start = time.monotonic()
+    response = client.chat.completions.create(**kwargs)
+    record_usage(model, getattr(response, "usage", None), time.monotonic() - start)
+    return response
 
 
 def extract_chat_completion_text(response: Any) -> str:
