@@ -264,3 +264,49 @@ def test_logout_revokes_and_clears_tokens(tmp_path):
     saved = auth.load()
     assert "refresh_token" not in saved and "access_token" not in saved
     assert saved["client_id"] == CLIENT_ID
+
+
+def test_login_completes_over_the_loopback_callback(tmp_path):
+    import socket
+    import urllib.error
+    import urllib.request
+
+    from app.chatgpt_plan.auth import login
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    seen = {}
+
+    def token_endpoint(request):
+        form = {k: v[0] for k, v in parse_qs(request.content.decode()).items()}
+        seen["form"] = form
+        token = id_token(
+            iss="https://auth.openai.com", aud=CLIENT_ID, exp=time.time() + 600, nonce=seen["nonce"], sub="user-1", email="u@example.com"
+        )
+        return httpx.Response(
+            200,
+            json={"access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": SCOPE, "id_token": token},
+        )
+
+    def browser(url):
+        params = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        seen["nonce"] = params["nonce"]
+        callback = params["redirect_uri"]
+
+        def visit():
+            with pytest.raises(urllib.error.HTTPError):  # a forged callback is refused and login keeps waiting
+                urllib.request.urlopen(f"{callback}?code=evil&state=wrong&client_id=oaiapp_evil")
+            urllib.request.urlopen(f"{callback}?code=abc&state={params['state']}&client_id={CLIENT_ID}")
+
+        threading.Thread(target=visit).start()
+
+    auth = make_auth(tmp_path, token_endpoint)
+
+    cred = login(auth, port=port, open_browser=browser)
+
+    assert cred["client_id"] == CLIENT_ID
+    assert cred["email"] == "u@example.com"
+    assert seen["form"]["code"] == "abc"
+    assert seen["form"]["redirect_uri"] == f"http://127.0.0.1:{port}/auth/callback"
+    assert auth.access_token() == "a"
