@@ -239,6 +239,19 @@ class SimulationRunner:
     _finalization_locks: Dict[str, threading.Lock] = {}
     _finalization_locks_guard = threading.Lock()
     _manual_stop_requests: set[str] = set()
+    _lifecycle_locks: Dict[str, threading.RLock] = {}
+
+    @classmethod
+    def _lifecycle_lock(cls, simulation_id: str) -> threading.RLock:
+        """Serialize restart cleanup with the claim of a new run.
+
+        The monitor thread never takes this lock, so cleanup can wait for the
+        monitor while holding it.
+        """
+        with cls._finalization_locks_guard:
+            return cls._lifecycle_locks.setdefault(
+                simulation_id, threading.RLock()
+            )
 
     @classmethod
     def _finalization_lock(cls, simulation_id: str) -> threading.Lock:
@@ -455,24 +468,25 @@ class SimulationRunner:
             started_at=datetime.now().isoformat(),
         )
 
-        cls._close_finished_interview_process(simulation_id)
+        with cls._lifecycle_lock(simulation_id):
+            cls._close_finished_interview_process(simulation_id)
 
-        # Atomically claim this simulation ID. The expensive updater/process
-        # startup happens after releasing the lock, while the persisted
-        # STARTING state makes every concurrent start fail closed.
-        with cls._finalization_lock(simulation_id):
-            existing = cls.get_run_state(simulation_id)
-            active_statuses = {
-                RunnerStatus.STARTING,
-                RunnerStatus.RUNNING,
-                RunnerStatus.PAUSED,
-                RunnerStatus.STOPPING,
-            }
-            if (
-                existing and existing.runner_status in active_statuses
-            ) or ZepGraphMemoryManager.get_updater(simulation_id) is not None:
-                raise ValueError(f"模拟已在运行或结束处理中: {simulation_id}")
-            cls._save_run_state(state)
+            # Atomically claim this simulation ID. The expensive updater/process
+            # startup happens after releasing the lock, while the persisted
+            # STARTING state makes every concurrent start fail closed.
+            with cls._finalization_lock(simulation_id):
+                existing = cls.get_run_state(simulation_id)
+                active_statuses = {
+                    RunnerStatus.STARTING,
+                    RunnerStatus.RUNNING,
+                    RunnerStatus.PAUSED,
+                    RunnerStatus.STOPPING,
+                }
+                if (
+                    existing and existing.runner_status in active_statuses
+                ) or ZepGraphMemoryManager.get_updater(simulation_id) is not None:
+                    raise ValueError(f"模拟已在运行或结束处理中: {simulation_id}")
+                cls._save_run_state(state)
         
         # 如果启用图谱记忆更新，创建更新器
         if enable_graph_memory_update:
@@ -780,7 +794,6 @@ class SimulationRunner:
             # 清理进程资源
             cls._processes.pop(simulation_id, None)
             cls._action_queues.pop(simulation_id, None)
-            cls._monitor_threads.pop(simulation_id, None)
             
             # 关闭日志文件句柄
             if simulation_id in cls._stdout_files:
@@ -795,6 +808,10 @@ class SimulationRunner:
                 except Exception:
                     pass
                 cls._stderr_files.pop(simulation_id, None)
+
+            # Last: a restart waits on this entry before it registers its own
+            # process and log file under the same ID.
+            cls._monitor_threads.pop(simulation_id, None)
     
     @classmethod
     def _publish_terminal_status(
@@ -883,31 +900,37 @@ class SimulationRunner:
 
         The monitor removes ``_processes[simulation_id]`` when that process
         exits, so it must be gone before a restart registers a new process.
-        Active runs are left to ``stop_simulation``.
+        Active runs are left to ``stop_simulation``. Only the process the
+        finished state recorded is killed.
         """
-        existing = cls.get_run_state(simulation_id)
-        if existing is None or existing.runner_status not in {
-            RunnerStatus.COMPLETED,
-            RunnerStatus.STOPPED,
-            RunnerStatus.FAILED,
-        }:
-            return
+        with cls._lifecycle_lock(simulation_id):
+            existing = cls.get_run_state(simulation_id)
+            if existing is None or existing.runner_status not in {
+                RunnerStatus.COMPLETED,
+                RunnerStatus.STOPPED,
+                RunnerStatus.FAILED,
+            }:
+                return
 
-        process = cls._processes.get(simulation_id)
-        if process is not None and process.poll() is None:
-            logger.info(f"关闭已结束模拟的采访进程: {simulation_id}")
-            try:
-                cls._terminate_process(process, simulation_id)
-            except ProcessLookupError:
-                pass
+            process = cls._processes.get(simulation_id)
+            if (
+                process is not None
+                and process.pid == existing.process_pid
+                and process.poll() is None
+            ):
+                logger.info(f"关闭已结束模拟的采访进程: {simulation_id}")
+                try:
+                    cls._terminate_process(process, simulation_id)
+                except ProcessLookupError:
+                    pass
 
-        monitor = cls._monitor_threads.get(simulation_id)
-        if monitor is not None and monitor is not threading.current_thread():
-            monitor.join(timeout=30)
-            if monitor.is_alive():
-                raise ValueError(
-                    f"Previous simulation process is still shutting down: {simulation_id}"
-                )
+            monitor = cls._monitor_threads.get(simulation_id)
+            if monitor is not None and monitor is not threading.current_thread():
+                monitor.join(timeout=30)
+                if monitor.is_alive():
+                    raise ValueError(
+                        f"Previous simulation process is still shutting down: {simulation_id}"
+                    )
 
     @classmethod
     def _mark_env_stopped(cls, simulation_id: str) -> None:

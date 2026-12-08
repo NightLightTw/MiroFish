@@ -237,7 +237,11 @@ def test_should_not_complete_when_manual_stop_is_pending(monkeypatch, tmp_path):
 
 
 def _patch_restart_state(monkeypatch, status):
-    state = SimulationRunState(simulation_id="sim-restart", runner_status=status)
+    state = SimulationRunState(
+        simulation_id="sim-restart",
+        runner_status=status,
+        process_pid=_IdleInterviewProcess.pid,
+    )
     monkeypatch.setattr(
         SimulationRunner,
         "get_run_state",
@@ -560,3 +564,99 @@ def test_restart_does_not_complete_on_the_previous_runs_simulation_end(
     # The process exited cleanly after idle ticks; the stale line was never read.
     assert state.twitter_completed is False
     assert state.completed_at is not None
+
+
+def test_cleanup_racing_a_restart_never_terminates_the_new_process(
+    monkeypatch, tmp_path
+):
+    import json
+    import threading
+
+    simulation_id = "sim-race"
+    monkeypatch.setattr(SimulationRunner, "RUN_STATE_DIR", str(tmp_path))
+    (tmp_path / simulation_id).mkdir()
+    (tmp_path / simulation_id / "simulation_config.json").write_text(
+        json.dumps({"time_config": {}}), encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        SimulationRunner, "_sync_simulation_status", classmethod(lambda *_a: None)
+    )
+    monkeypatch.setattr(
+        SimulationRunner, "_monitor_simulation", classmethod(lambda *_a: None)
+    )
+
+    old_process = _IdleInterviewProcess()
+    new_process = _IdleInterviewProcess()
+    new_process.pid = 4343
+    monkeypatch.setattr(
+        runner_module.subprocess, "Popen", lambda *_a, **_kw: new_process
+    )
+    terminated = []
+
+    def terminate(_cls, proc, _simulation_id, **_kwargs):
+        terminated.append(proc)
+        proc.exit_code = 0
+
+    monkeypatch.setattr(SimulationRunner, "_terminate_process", classmethod(terminate))
+
+    cleanup_read_state = threading.Event()
+    restarted = threading.Event()
+    errors = []
+
+    def guarded(action):
+        try:
+            action()
+        except Exception as error:
+            errors.append(error)
+
+    cleanup = threading.Thread(
+        target=guarded,
+        args=(lambda: SimulationRunner._close_finished_interview_process(simulation_id),),
+    )
+    real_get_run_state = SimulationRunner.get_run_state.__func__
+
+    def get_run_state(cls, sim_id):
+        state = real_get_run_state(cls, sim_id)
+        if threading.current_thread() is cleanup:
+            # Hold the cleanup between its state check and its process lookup.
+            cleanup_read_state.set()
+            restarted.wait(0.5)
+        return state
+
+    monkeypatch.setattr(SimulationRunner, "get_run_state", classmethod(get_run_state))
+
+    def restart():
+        SimulationRunner.start_simulation(simulation_id, platform="twitter")
+        restarted.set()
+
+    SimulationRunner._run_states[simulation_id] = SimulationRunState(
+        simulation_id=simulation_id,
+        runner_status=RunnerStatus.COMPLETED,
+        process_pid=old_process.pid,
+    )
+    SimulationRunner._processes[simulation_id] = old_process
+    restarter = threading.Thread(target=guarded, args=(restart,))
+    try:
+        cleanup.start()
+        assert cleanup_read_state.wait(5)
+        restarter.start()
+        cleanup.join(10)
+        restarter.join(10)
+
+        assert errors == []
+        assert terminated == [old_process]
+        assert SimulationRunner._processes[simulation_id] is new_process
+        assert new_process.poll() is None
+    finally:
+        log_file = SimulationRunner._stdout_files.pop(simulation_id, None)
+        if log_file:
+            log_file.close()
+        for registry in (
+            SimulationRunner._run_states,
+            SimulationRunner._processes,
+            SimulationRunner._monitor_threads,
+            SimulationRunner._action_queues,
+            SimulationRunner._stderr_files,
+            SimulationRunner._graph_memory_enabled,
+        ):
+            registry.pop(simulation_id, None)
