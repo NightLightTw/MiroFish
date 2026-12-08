@@ -86,6 +86,68 @@ _QUOTE_INSTRUCTIONS = {
 _ANSWER_MARKER = re.compile(r'(?:问题|問題|Question\s*)\d+[：:]\s*', re.IGNORECASE)
 
 
+# Fixed text that ends up in the report, per output language. Languages
+# without an entry use the English one.
+_REPORT_TEXT = {
+    'zh': {
+        'no_profiles': "未找到可采访的Agent人设文件",
+        'unknown': "未知",
+        'unknown_error': "未知错误",
+        'api_failed': "采访API调用失败：{error}。请检查OASIS模拟环境状态。",
+        'env_closed': "采访失败：{error}。模拟环境可能已关闭，请确保OASIS环境正在运行。",
+        'interview_error': "采访过程发生错误：{error}",
+        'no_valid_replies': "未获得有效的Agent采访回复，请检查模拟环境状态后重试。",
+        'no_platform_reply': "（该平台未获得回复）",
+        'selected_by_relevance': "基于相关性自动选择",
+        'default_selection': "使用默认选择策略",
+        'no_interviews': "未完成任何采访",
+        'question_opinion': "关于{topic}，您有什么看法？",
+        'question_view': "关于{topic}，您的观点是什么？",
+        'question_impact': "这件事对您或您所代表的群体有什么影响？",
+        'question_solution': "您认为应该如何解决或改进这个问题？",
+    },
+    'zh-TW': {
+        'no_profiles': "找不到可採訪的 Agent 人設檔案",
+        'unknown': "未知",
+        'unknown_error': "未知錯誤",
+        'api_failed': "採訪 API 呼叫失敗：{error}。請檢查 OASIS 模擬環境狀態。",
+        'env_closed': "採訪失敗：{error}。模擬環境可能已關閉，請確認 OASIS 環境正在執行。",
+        'interview_error': "採訪過程發生錯誤：{error}",
+        'no_valid_replies': "未取得有效的 Agent 採訪回覆，請檢查模擬環境狀態後重試。",
+        'no_platform_reply': "（該平台未取得回覆）",
+        'selected_by_relevance': "依相關性自動選擇",
+        'default_selection': "使用預設選擇策略",
+        'no_interviews': "未完成任何採訪",
+        'question_opinion': "關於{topic}，您有什麼看法？",
+        'question_view': "關於{topic}，您的觀點是什麼？",
+        'question_impact': "這件事對您或您所代表的群體有什麼影響？",
+        'question_solution': "您認為應該如何解決或改善這個問題？",
+    },
+    'en': {
+        'no_profiles': "No agent persona files were found to interview.",
+        'unknown': "Unknown",
+        'unknown_error': "unknown error",
+        'api_failed': "The interview API call failed: {error}. Check the state of the OASIS simulation environment.",
+        'env_closed': "The interview failed: {error}. The simulation environment may be closed; make sure the OASIS environment is running.",
+        'interview_error': "An error occurred during the interview: {error}",
+        'no_valid_replies': "No valid agent interview replies were received. Check the simulation environment and try again.",
+        'no_platform_reply': "(No reply on this platform)",
+        'selected_by_relevance': "Selected automatically by relevance",
+        'default_selection': "Used the default selection strategy",
+        'no_interviews': "No interviews were completed",
+        'question_opinion': "What do you think about {topic}?",
+        'question_view': "What is your view on {topic}?",
+        'question_impact': "How does this affect you or the group you represent?",
+        'question_solution': "How do you think this should be resolved or improved?",
+    },
+}
+
+
+def _report_text(key: str, **kwargs) -> str:
+    texts = _REPORT_TEXT.get(get_llm_locale(), _REPORT_TEXT['en'])
+    return texts[key].format(**kwargs)
+
+
 def _interview_prompt_prefix() -> str:
     return _INTERVIEW_PROMPT_PREFIXES.get(get_llm_locale(), _INTERVIEW_PROMPT_PREFIXES['en'])
 
@@ -1378,7 +1440,7 @@ class ZepToolsService:
         
         if not profiles:
             logger.warning(t("console.profilesNotFound", simId=simulation_id))
-            result.summary = "未找到可采访的Agent人设文件"
+            result.summary = _report_text('no_profiles')
             return result
         
         result.total_agents = len(profiles)
@@ -1441,9 +1503,9 @@ class ZepToolsService:
             
             # 检查API调用是否成功
             if not api_result.get("success", False):
-                error_msg = api_result.get("error", "未知错误")
+                error_msg = api_result.get("error") or _report_text('unknown_error')
                 logger.warning(t("console.interviewApiReturnedFailure", error=error_msg))
-                result.summary = f"采访API调用失败：{error_msg}。请检查OASIS模拟环境状态。"
+                result.summary = _report_text('api_failed', error=error_msg)
                 return result
             
             # Step 5: 解析API返回结果，构建AgentInterview对象
@@ -1454,7 +1516,7 @@ class ZepToolsService:
             for i, agent_idx in enumerate(selected_indices):
                 agent = selected_agents[i]
                 agent_name = agent.get("realname", agent.get("username", f"Agent_{agent_idx}"))
-                agent_role = agent.get("profession", "未知")
+                agent_role = agent.get("profession") or _report_text('unknown')
                 agent_bio = agent.get("bio", "")
                 
                 # 获取该Agent在两个平台的采访结果
@@ -1474,8 +1536,8 @@ class ZepToolsService:
                     continue
 
                 # 始终输出双平台标记
-                twitter_text = twitter_response if twitter_response else "（该平台未获得回复）"
-                reddit_text = reddit_response if reddit_response else "（该平台未获得回复）"
+                twitter_text = twitter_response or _report_text('no_platform_reply')
+                reddit_text = reddit_response or _report_text('no_platform_reply')
                 response_text = f"【Twitter平台回答】\n{twitter_text}\n\n【Reddit平台回答】\n{reddit_text}"
 
                 # 提取关键引言（从两个平台的回答中）
@@ -1520,13 +1582,13 @@ class ZepToolsService:
         except ValueError as e:
             # 模拟环境未运行
             logger.warning(t("console.interviewApiCallFailed", error=e))
-            result.summary = f"采访失败：{str(e)}。模拟环境可能已关闭，请确保OASIS环境正在运行。"
+            result.summary = _report_text('env_closed', error=e)
             return result
         except Exception as e:
             logger.error(t("console.interviewApiCallException", error=e))
             import traceback
             logger.error(traceback.format_exc())
-            result.summary = f"采访过程发生错误：{str(e)}"
+            result.summary = _report_text('interview_error', error=e)
             return result
         
         # Step 6: 生成采访摘要
@@ -1536,7 +1598,7 @@ class ZepToolsService:
                 interview_requirement=interview_requirement
             )
         else:
-            result.summary = "未获得有效的Agent采访回复，请检查模拟环境状态后重试。"
+            result.summary = _report_text('no_valid_replies')
         
         logger.info(t("console.interviewAgentsComplete", count=result.interviewed_count))
         return result
@@ -1676,7 +1738,7 @@ class ZepToolsService:
             selected_indices = response.get("selected_indices", [])
             if not isinstance(selected_indices, list):
                 raise ValueError("selected_indices must be a list")
-            reasoning = response.get("reasoning", "基于相关性自动选择")
+            reasoning = response.get("reasoning") or _report_text('selected_by_relevance')
 
             # Validate and deduplicate before applying the interview budget.
             # Repeated model choices must not become repeated evidence rows.
@@ -1693,7 +1755,7 @@ class ZepToolsService:
             # 降级：选择前N个
             selected = profiles[:max_agents]
             indices = list(range(min(max_agents, len(profiles))))
-            return selected, indices, "使用默认选择策略"
+            return selected, indices, _report_text('default_selection')
     
     def _generate_interview_questions(
         self,
@@ -1735,14 +1797,14 @@ class ZepToolsService:
                 temperature=0.5
             )
             
-            return response.get("questions", [f"关于{interview_requirement}，您有什么看法？"])
+            return response.get("questions") or [_report_text('question_opinion', topic=interview_requirement)]
             
         except Exception as e:
             logger.warning(t("console.generateInterviewQuestionsFailed", error=e))
             return [
-                f"关于{interview_requirement}，您的观点是什么？",
-                "这件事对您或您所代表的群体有什么影响？",
-                "您认为应该如何解决或改进这个问题？"
+                _report_text('question_view', topic=interview_requirement),
+                _report_text('question_impact'),
+                _report_text('question_solution'),
             ]
     
     def _generate_interview_summary(
@@ -1753,7 +1815,7 @@ class ZepToolsService:
         """生成采访摘要"""
         
         if not interviews:
-            return "未完成任何采访"
+            return _report_text('no_interviews')
         
         # 收集所有采访内容
         interview_texts = []

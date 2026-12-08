@@ -5,7 +5,7 @@
   },
   "zh-TW": {
     "label": "繁體中文",
-    "llmInstruction": "請使用繁體中文（台灣用語）回答。"
+    "llmInstruction": "請使用繁體中文（台灣用語）回答，不要使用簡體字。"
   },
   "en": {
     "label": "English",

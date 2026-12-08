@@ -400,6 +400,15 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getAgentLog, getConsoleLog, getReportDownloadUrl } from '../api/report'
 
+// Every "no reply" placeholder the backend writes, one per output language, plus older forms.
+const NO_REPLY_PLACEHOLDERS = new Set([
+  '（该平台未获得回复）',
+  '(该平台未获得回复)',
+  '[无回复]',
+  '（該平台未取得回覆）',
+  '(No reply on this platform)'
+])
+
 const router = useRouter()
 const { t } = useI18n()
 
@@ -859,11 +868,11 @@ const parseInterview = (text) => {
         // 平台回退逻辑（兼容旧格式：只有一个平台标记的情况）
         if (!twitterMatch && redditMatch) {
           // 只有 Reddit 回答，仅在非占位文本时复制为默认显示
-          if (interview.redditAnswer && interview.redditAnswer !== '（该平台未获得回复）') {
+          if (interview.redditAnswer && !NO_REPLY_PLACEHOLDERS.has(interview.redditAnswer)) {
             interview.twitterAnswer = interview.redditAnswer
           }
         } else if (twitterMatch && !redditMatch) {
-          if (interview.twitterAnswer && interview.twitterAnswer !== '（该平台未获得回复）') {
+          if (interview.twitterAnswer && !NO_REPLY_PLACEHOLDERS.has(interview.twitterAnswer)) {
             interview.redditAnswer = interview.twitterAnswer
           }
         } else if (!twitterMatch && !redditMatch) {
@@ -1335,8 +1344,7 @@ const InterviewDisplay = {
     // 检查是否为平台占位文本
     const isPlaceholderText = (text) => {
       if (!text) return true
-      const t = text.trim()
-      return t === '（该平台未获得回复）' || t === '(该平台未获得回复)' || t === '[无回复]'
+      return NO_REPLY_PLACEHOLDERS.has(text.trim())
     }
 
     // 尝试按问题编号分割回答

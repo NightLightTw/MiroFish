@@ -61,3 +61,22 @@ def test_answers_on_either_platform_remain_valid_interviews(monkeypatch):
     assert result.interviewed_count == 2
     assert summarized_names == ["Alice", "Bob"]
     assert "Bob's answer" in result.interviews[1].response
+
+
+def test_fixed_report_text_follows_the_output_language(monkeypatch):
+    answers = {"twitter_0": {"response": "Alice's answer"}}
+
+    monkeypatch.setenv("MIROFISH_LLM_LANGUAGE", "zh-TW")
+    result, _ = _interview_result(monkeypatch, answers)
+    assert "（該平台未取得回覆）" in result.interviews[0].response
+    empty, _ = _interview_result(monkeypatch, {})
+    assert empty.summary.startswith("未取得有效的 Agent 採訪回覆")
+
+    monkeypatch.setenv("MIROFISH_LLM_LANGUAGE", "zh")
+    result, _ = _interview_result(monkeypatch, answers)
+    assert "（该平台未获得回复）" in result.interviews[0].response
+
+    # A language with no table of its own falls back to English.
+    monkeypatch.setenv("MIROFISH_LLM_LANGUAGE", "de")
+    result, _ = _interview_result(monkeypatch, answers)
+    assert "(No reply on this platform)" in result.interviews[0].response
