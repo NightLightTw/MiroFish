@@ -277,6 +277,14 @@
     "world1": "世界1",
     "world2": "世界2"
   },
+  "env": {
+    "aliveHint": "模拟已完成，环境仍开着可采访",
+    "closedHint": "环境已关闭，无法采访",
+    "close": "关闭环境",
+    "closing": "关闭中...",
+    "confirmClose": "关闭后就无法再采访角色，生成中的报告也采访不到任何人，要再采访得重跑模拟。确定关闭？",
+    "closeFailed": "关闭环境失败：{error}"
+  },
   "step5": {
     "interactiveTools": "Interactive Tools",
     "agentsAvailable": "{count} agents available",

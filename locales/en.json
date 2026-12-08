@@ -277,6 +277,14 @@
     "world1": "World 1",
     "world2": "World 2"
   },
+  "env": {
+    "aliveHint": "Simulation complete, environment still open for interviews",
+    "closedHint": "Environment closed, interviews unavailable",
+    "close": "Close environment",
+    "closing": "Closing...",
+    "confirmClose": "After closing, no agent can be interviewed, including by a report still being generated, until the simulation is rerun. Close it?",
+    "closeFailed": "Failed to close the environment: {error}"
+  },
   "step5": {
     "interactiveTools": "Interactive Tools",
     "agentsAvailable": "{count} agents available",

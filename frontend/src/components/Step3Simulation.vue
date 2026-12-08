@@ -91,6 +91,7 @@
       </div>
 
       <div class="action-controls">
+        <EnvStatusChip v-if="phase === 2" :simulation-id="simulationId" />
         <button 
           class="action-btn primary"
           :disabled="phase !== 2 || isGeneratingReport"
@@ -296,6 +297,7 @@ import {
   getRunStatusDetail
 } from '../api/simulation'
 import { generateReport } from '../api/report'
+import EnvStatusChip from './EnvStatusChip.vue'
 
 const { t } = useI18n()
 
@@ -398,7 +400,8 @@ const doStartSimulation = async () => {
     const params = {
       simulation_id: props.simulationId,
       platform: 'parallel',
-      force: true,  // 强制重新开始
+      // Never force here: this runs on page load, and force wipes a run the backend still holds.
+      force: false,
       enable_graph_memory_update: true  // 开启动态图谱更新
     }
     
@@ -691,15 +694,25 @@ watch(() => props.systemLogs?.length, () => {
 // Reopening this page must not force-restart (and re-bill) a run that already exists.
 const attachOrStart = async () => {
   let existing = null
-  try {
-    const res = await getRunStatus(props.simulationId)
-    if (res.success && res.data && res.data.runner_status && res.data.runner_status !== 'idle') {
-      existing = res.data
+  let lastError = ''
+  for (let attempt = 0; attempt < 3 && !existing; attempt++) {
+    if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 2000))
+    try {
+      const res = await getRunStatus(props.simulationId)
+      if (res.success && res.data) existing = res.data
+      else lastError = res.error || t('common.unknownError')
+    } catch (err) {
+      lastError = err.message
     }
-  } catch (err) {
-    console.warn('获取运行状态失败:', err)
   }
   if (!existing) {
+    // Not knowing whether a run exists is no reason to start one.
+    startError.value = lastError
+    addLog(t('log.checkStatusFailed', { error: lastError }))
+    emit('update-status', 'error')
+    return
+  }
+  if (!existing.runner_status || existing.runner_status === 'idle') {
     doStartSimulation()
     return
   }

@@ -277,6 +277,14 @@
     "world1": "世界1",
     "world2": "世界2"
   },
+  "env": {
+    "aliveHint": "模擬已完成，環境仍開著可訪談",
+    "closedHint": "環境已關閉，無法訪談",
+    "close": "關閉環境",
+    "closing": "關閉中...",
+    "confirmClose": "關閉後就無法再訪談角色，生成中的報告也訪談不到任何人，要再訪談得重跑模擬。確定關閉？",
+    "closeFailed": "關閉環境失敗：{error}"
+  },
   "step5": {
     "interactiveTools": "Interactive Tools",
     "agentsAvailable": "{count} agents available",
