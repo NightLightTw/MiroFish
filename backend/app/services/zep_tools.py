@@ -163,9 +163,11 @@ def _report_text(key: str, **kwargs) -> str:
     return texts[key].format(**kwargs)
 
 
-# Entity summaries added to an edge search by scope="both". Kept small so a
-# search result stays close to its previous size.
-NODE_RESULTS_PER_SEARCH = 5
+# Entity summaries added to an edge search by scope="both". Zep summaries run
+# to several hundred characters, so both their count and length are capped to
+# keep a search result close to its previous size.
+NODE_RESULTS_PER_SEARCH = 3
+NODE_SUMMARY_CHARS = 300
 
 
 def _fact_time(value: Any) -> str:
@@ -701,8 +703,11 @@ class ZepToolsService:
                         "summary": getattr(node, 'summary', ''),
                     })
                     # 节点摘要也算作事实
-                    if getattr(node, 'summary', None):
-                        facts.append(f"[{node.name}]: {node.summary}")
+                    summary = getattr(node, 'summary', None)
+                    if summary and scope == "both" and len(summary) > NODE_SUMMARY_CHARS:
+                        summary = summary[:NODE_SUMMARY_CHARS] + "…"
+                    if summary:
+                        facts.append(f"[{node.name}]: {summary}")
 
             logger.info(t("console.searchComplete", count=len(facts)))
             

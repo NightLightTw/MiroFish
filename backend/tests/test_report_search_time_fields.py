@@ -73,17 +73,28 @@ def test_quick_search_adds_a_few_entity_summaries_to_the_edge_facts():
 
     result = service.quick_search("graph-id", "Arman", limit=10)
 
-    assert [(call["scope"], call["limit"]) for call in calls] == [("edges", 10), ("nodes", 5)]
+    assert [(call["scope"], call["limit"]) for call in calls] == [("edges", 10), ("nodes", 3)]
     assert "[Arman Kaya]: 潛水教練" in result.to_text()
     assert result.nodes[0]["name"] == "Arman Kaya"
+
+
+def test_a_long_entity_summary_is_cut_short_in_the_report_text():
+    service, _calls = _service(
+        nodes=[SimpleNamespace(uuid_="n1", name="Arman Kaya", labels=["Person"], summary="潛" * 301)],
+    )
+
+    result = service.quick_search("graph-id", "Arman")
+
+    assert result.facts == ["[Arman Kaya]: " + "潛" * 300 + "…"]
+    assert result.nodes[0]["summary"] == "潛" * 301
 
 
 def test_entity_search_never_asks_for_more_than_the_edge_limit():
     service, calls = _service()
 
-    service.quick_search("graph-id", "Arman", limit=3)
+    service.quick_search("graph-id", "Arman", limit=2)
 
-    assert [(call["scope"], call["limit"]) for call in calls] == [("edges", 3), ("nodes", 3)]
+    assert [(call["scope"], call["limit"]) for call in calls] == [("edges", 2), ("nodes", 2)]
 
 
 def test_insight_forge_reports_fact_times_and_entity_summaries(monkeypatch):
