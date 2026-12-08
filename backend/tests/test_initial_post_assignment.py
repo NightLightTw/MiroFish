@@ -30,3 +30,25 @@ def test_unknown_name_falls_back_to_type_rotation():
     ]
 
     assert [p["poster_agent_id"] for p in assign(posts, agents)] == [0, 1]
+
+
+def test_scheduled_event_goes_to_its_named_poster_and_keeps_its_round():
+    generator = SimulationConfigGenerator.__new__(SimulationConfigGenerator)
+    agents = [agent(0, "陳柏宇"), agent(1, "林語晴")]
+    config = EventConfig(
+        initial_posts=[{"content": "開場", "poster_type": "StoryGamePlayer", "poster_name": "陳柏宇"}],
+        scheduled_events=[{"round": 5, "content": "轉折", "poster_type": "StoryGamePlayer", "poster_name": "林語晴"}],
+        hot_topics=[],
+        narrative_direction="",
+    )
+
+    event = generator._assign_initial_post_agents(config, agents).scheduled_events[0]
+
+    assert (event["poster_agent_id"], event["round"]) == (1, 5)
+
+
+def test_non_object_scheduled_events_are_dropped_at_parse():
+    generator = SimulationConfigGenerator.__new__(SimulationConfigGenerator)
+    parsed = generator._parse_event_config({"scheduled_events": ["bad", {"round": 1, "content": "ok"}]})
+
+    assert parsed.scheduled_events == [{"round": 1, "content": "ok"}]
