@@ -120,6 +120,7 @@ try:
     from camel.models import ModelFactory
     from camel.types import ModelPlatformType
     from app.utils.agent_memory import bound_agent_memory
+    from app.utils.feed_limits import limit_feeds
     from app.utils.model_mix import apply_agent_models
     import oasis
     from oasis import (
@@ -771,6 +772,7 @@ async def main():
     simulation_dir = os.path.dirname(args.config) or "."
     setup_oasis_logging(os.path.join(simulation_dir, "log"))
     install_for_simulation(simulation_dir)
+    limit_feeds()
     
     runner = TwitterSimulationRunner(
         config_path=args.config,

@@ -163,6 +163,7 @@ try:
     from camel.models import ModelFactory
     from camel.types import ModelPlatformType
     from app.utils.agent_memory import bound_agent_memory
+    from app.utils.feed_limits import limit_feeds
     from app.utils.model_mix import apply_agent_models
     import oasis
     from oasis import (
@@ -1631,6 +1632,7 @@ async def main():
     # 初始化日志配置（禁用 OASIS 日志，清理旧文件）
     init_logging_for_simulation(simulation_dir)
     install_for_simulation(simulation_dir)  # before camel builds any model
+    limit_feeds()
     
     # 创建日志管理器
     log_manager = SimulationLogManager(simulation_dir)
