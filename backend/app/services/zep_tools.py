@@ -8,6 +8,7 @@ Zep检索工具服务
 3. QuickSearch（简单搜索）- 快速检索
 """
 
+import re
 import time
 import json
 from typing import Dict, Any, List, Optional
@@ -17,7 +18,12 @@ from zep_cloud import NotFoundError
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.llm_client import LLMClient
-from ..utils.locale import get_locale, t
+from ..utils.locale import (
+    get_language_instruction,
+    get_llm_locale,
+    get_strict_language_instruction,
+    t,
+)
 from ..utils.zep_paging import fetch_all_nodes, fetch_all_edges
 from ..utils.zep import (
     call_zep_read_with_retry,
@@ -27,6 +33,65 @@ from ..utils.zep import (
 )
 
 logger = get_logger('mirofish.zep_tools')
+
+# Interview prompts per output language. A Simplified prefix with a mandatory
+# 「问题X：」 opener pulls the agent's answer into Simplified Chinese whatever
+# the language instruction says, so each language gets its own prefix and
+# marker. Languages without an entry use the English one.
+_INTERVIEW_PROMPT_PREFIXES = {
+    'zh': (
+        "你正在接受一次采访。请结合你的人设、所有的过往记忆与行动，"
+        "以纯文本方式直接回答以下问题。\n"
+        "回复要求：\n"
+        "1. 直接用自然语言回答，不要调用任何工具\n"
+        "2. 不要返回JSON格式或工具调用格式\n"
+        "3. 不要使用Markdown标题（如#、##、###）\n"
+        "4. 按问题编号逐一回答，每个回答以「问题X：」开头（X为问题编号）\n"
+        "5. 每个问题的回答之间用空行分隔\n"
+        "6. 回答要有实质内容，每个问题至少回答2-3句话\n\n"
+    ),
+    'zh-TW': (
+        "你正在接受一次採訪。請結合你的人設、所有的過往記憶與行動，"
+        "以純文字方式直接回答以下問題。\n"
+        "回覆要求：\n"
+        "1. 直接用自然語言回答，不要呼叫任何工具\n"
+        "2. 不要回傳JSON格式或工具呼叫格式\n"
+        "3. 不要使用Markdown標題（如#、##、###）\n"
+        "4. 按問題編號逐一回答，每個回答以「問題X：」開頭（X為問題編號）\n"
+        "5. 每個問題的回答之間用空行分隔\n"
+        "6. 回答要有實質內容，每個問題至少回答2-3句話\n\n"
+    ),
+    'en': (
+        "You are being interviewed. Drawing on your persona and all "
+        "your past memories and actions, answer the following "
+        "questions directly in plain text.\n"
+        "Requirements:\n"
+        "1. Answer in natural language; do not call any tools\n"
+        "2. Do not return JSON or a tool-call format\n"
+        "3. Do not use Markdown headings (#, ##, ###)\n"
+        "4. Answer the questions one by one in order, starting each "
+        'answer with "Question X:" (X is the question number)\n'
+        "5. Separate the answers with a blank line\n"
+        "6. Give substantive answers, at least 2-3 sentences each\n\n"
+    ),
+}
+
+_QUOTE_INSTRUCTIONS = {
+    'zh': "引用受访者原话时使用中文引号「」",
+    'zh-TW': "引用受訪者原話時使用引號「」",
+    'en': 'Use quotation marks "" when quoting interviewees',
+}
+
+# Every answer marker the prefixes above can produce; the report view splits on the same set.
+_ANSWER_MARKER = re.compile(r'(?:问题|問題|Question\s*)\d+[：:]\s*', re.IGNORECASE)
+
+
+def _interview_prompt_prefix() -> str:
+    return _INTERVIEW_PROMPT_PREFIXES.get(get_llm_locale(), _INTERVIEW_PROMPT_PREFIXES['en'])
+
+
+def _quote_instruction() -> str:
+    return _QUOTE_INSTRUCTIONS.get(get_llm_locale(), _QUOTE_INSTRUCTIONS['en'])
 
 
 @dataclass
@@ -323,12 +388,7 @@ class AgentInterview:
                 while clean_quote and clean_quote[0] in '，,；;：:、。！？\n\r\t ':
                     clean_quote = clean_quote[1:]
                 # 过滤包含问题编号的垃圾内容（问题1-9）
-                skip = False
-                for d in '123456789':
-                    if f'\u95ee\u9898{d}' in clean_quote:
-                        skip = True
-                        break
-                if skip:
+                if re.search(r'(?:\u95ee\u9898|\u554f\u984c)[1-9]', clean_quote):
                     continue
                 # 截断过长内容（按句号截断，而非硬截断）
                 if len(clean_quote) > 150:
@@ -1106,6 +1166,8 @@ class ZepToolsService:
 2. 子问题应该覆盖原问题的不同维度（如：谁、什么、为什么、怎么样、何时、何地）
 3. 子问题应该与模拟场景相关
 4. 返回JSON格式：{"sub_queries": ["子问题1", "子问题2", ...]}"""
+        # Sub-queries are shown in the report's tool panel.
+        system_prompt += f"\n\n{get_language_instruction()}"
 
         user_prompt = f"""模拟需求背景：
 {simulation_requirement}
@@ -1347,18 +1409,12 @@ class ZepToolsService:
         combined_prompt = "\n".join([f"{i+1}. {q}" for i, q in enumerate(result.interview_questions)])
         
         # 添加优化前缀，约束Agent回复格式
-        INTERVIEW_PROMPT_PREFIX = (
-            "你正在接受一次采访。请结合你的人设、所有的过往记忆与行动，"
-            "以纯文本方式直接回答以下问题。\n"
-            "回复要求：\n"
-            "1. 直接用自然语言回答，不要调用任何工具\n"
-            "2. 不要返回JSON格式或工具调用格式\n"
-            "3. 不要使用Markdown标题（如#、##、###）\n"
-            "4. 按问题编号逐一回答，每个回答以「问题X：」开头（X为问题编号）\n"
-            "5. 每个问题的回答之间用空行分隔\n"
-            "6. 回答要有实质内容，每个问题至少回答2-3句话\n\n"
+        # The instruction is repeated as the final line: an agent whose memory
+        # holds earlier answers in another language otherwise keeps using it.
+        optimized_prompt = (
+            f"{_interview_prompt_prefix()}{combined_prompt}"
+            f"\n\n{get_strict_language_instruction()}"
         )
-        optimized_prompt = f"{INTERVIEW_PROMPT_PREFIX}{combined_prompt}"
         
         # Step 4: 调用真实的采访API（不指定platform，默认双平台同时采访）
         try:
@@ -1418,14 +1474,13 @@ class ZepToolsService:
                 response_text = f"【Twitter平台回答】\n{twitter_text}\n\n【Reddit平台回答】\n{reddit_text}"
 
                 # 提取关键引言（从两个平台的回答中）
-                import re
                 combined_responses = f"{twitter_response} {reddit_response}"
 
                 # 清理响应文本：去掉标记、编号、Markdown 等干扰
                 clean_text = re.sub(r'#{1,6}\s+', '', combined_responses)
                 clean_text = re.sub(r'\{[^}]*tool_name[^}]*\}', '', clean_text)
                 clean_text = re.sub(r'[*_`|>~\-]{2,}', '', clean_text)
-                clean_text = re.sub(r'问题\d+[：:]\s*', '', clean_text)
+                clean_text = _ANSWER_MARKER.sub('', clean_text)
                 clean_text = re.sub(r'【[^】]+】', '', clean_text)
 
                 # 策略1（主）: 提取完整的有实质内容的句子
@@ -1434,7 +1489,7 @@ class ZepToolsService:
                     s.strip() for s in sentences
                     if 20 <= len(s.strip()) <= 150
                     and not re.match(r'^[\s\W，,；;：:、]+', s.strip())
-                    and not s.strip().startswith(('{', '问题'))
+                    and not s.strip().startswith(('{', '问题', '問題'))
                 ]
                 meaningful.sort(key=len, reverse=True)
                 key_quotes = [s + "。" for s in meaningful[:3]]
@@ -1588,6 +1643,8 @@ class ZepToolsService:
     "selected_indices": [选中Agent的索引列表],
     "reasoning": "选择理由说明"
 }"""
+        # "reasoning" is shown to the user in the report's interview panel.
+        system_prompt += f"\n\n{get_language_instruction()}"
 
         user_prompt = f"""采访需求：
 {interview_requirement}
@@ -1650,6 +1707,7 @@ class ZepToolsService:
 6. 直接提问，不要包含背景说明或前缀
 
 返回JSON格式：{"questions": ["问题1", "问题2", ...]}"""
+        system_prompt += f"\n\n{get_language_instruction()}"
 
         user_prompt = f"""采访需求：{interview_requirement}
 
@@ -1693,7 +1751,7 @@ class ZepToolsService:
         for interview in interviews:
             interview_texts.append(f"【{interview.agent_name}（{interview.agent_role}）】\n{interview.response[:500]}")
         
-        quote_instruction = "引用受访者原话时使用中文引号「」" if get_locale() == 'zh' else 'Use quotation marks "" when quoting interviewees'
+        quote_instruction = _quote_instruction()
         system_prompt = f"""你是一个专业的新闻编辑。请根据多位受访者的回答，生成一份采访摘要。
 
 摘要要求：
@@ -1708,7 +1766,9 @@ class ZepToolsService:
 - 不要使用Markdown标题（如#、##、###）
 - 不要使用分割线（如---、***）
 - {quote_instruction}
-- 可以使用**加粗**标记关键词，但不要使用其他Markdown语法"""
+- 可以使用**加粗**标记关键词，但不要使用其他Markdown语法
+
+{get_language_instruction()}"""
 
         user_prompt = f"""采访主题：{interview_requirement}
 
