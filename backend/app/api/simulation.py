@@ -3,6 +3,7 @@
 Step2: Zep实体读取与过滤、OASIS模拟准备与运行（全程自动化）
 """
 
+import json
 import os
 import threading
 import traceback
@@ -27,6 +28,7 @@ from ..services.simulation_runner import (
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..utils.logger import get_logger
 from ..utils.cost_tracker import Phase, cost_context
+from ..utils.model_mix import CONFIG_KEY as MODEL_MIX_KEY
 from ..utils.locale import (
     t,
     get_locale,
@@ -568,8 +570,22 @@ def prepare_simulation():
         force_regenerate = data.get('force_regenerate', False)
         logger.info(f"开始处理 /prepare 请求: simulation_id={simulation_id}, force_regenerate={force_regenerate}")
         
+        # Omitting the field keeps the roster the user chose last time.
+        roster_changed = False
+        if 'excluded_entity_uuids' in data:
+            excluded = data['excluded_entity_uuids']
+            if not isinstance(excluded, list) or not all(isinstance(u, str) for u in excluded):
+                return jsonify({
+                    "success": False,
+                    "error": "excluded_entity_uuids must be a list of entity uuids"
+                }), 400
+            roster_changed = set(excluded) != set(state.excluded_entity_uuids)
+            state.excluded_entity_uuids = excluded
+
         # 检查是否已经准备完成（避免重复生成）
-        if not force_regenerate:
+        # The stored personas and config were built for the stored roster, so
+        # a different roster cannot reuse them.
+        if not force_regenerate and not roster_changed:
             logger.debug(f"检查模拟 {simulation_id} 是否已准备完成...")
             is_prepared, prepare_info = _check_simulation_prepared(simulation_id)
             logger.debug(f"检查结果: is_prepared={is_prepared}, prepare_info={prepare_info}")
@@ -588,6 +604,17 @@ def prepare_simulation():
             else:
                 logger.info(f"模拟 {simulation_id} 未准备完成，将启动准备任务")
         
+        if state.status in (
+            SimulationStatus.RUNNING,
+            SimulationStatus.STOPPING,
+            SimulationStatus.PAUSED,
+        ):
+            # A rebuild would rewrite the files the running processes read.
+            return jsonify({
+                "success": False,
+                "error": "The simulation is running. Stop it before preparing it again."
+            }), 409
+
         # 从项目获取必要信息
         project = ProjectManager.get_project(state.project_id)
         if not project:
@@ -595,6 +622,17 @@ def prepare_simulation():
                 "success": False,
                 "error": t('api.projectNotFound', id=state.project_id)
             }), 404
+
+        # Agent ids are renumbered for the new roster, so a stored mix would
+        # point at other agents. The rebuilt config starts without one.
+        model_mix_cleared = False
+        try:
+            with open(os.path.join(
+                Config.OASIS_SIMULATION_DATA_DIR, simulation_id, "simulation_config.json"
+            ), encoding='utf-8') as f:
+                model_mix_cleared = bool(json.load(f).get(MODEL_MIX_KEY))
+        except (OSError, ValueError):
+            pass
         
         # 获取模拟需求
         simulation_requirement = project.simulation_requirement or ""
@@ -610,16 +648,6 @@ def prepare_simulation():
         entity_types_list = data.get('entity_types')
         use_llm_for_profiles = data.get('use_llm_for_profiles', True)
         parallel_profile_count = data.get('parallel_profile_count', 5)
-
-        # Omitting the field keeps the roster the user chose last time.
-        if 'excluded_entity_uuids' in data:
-            excluded = data['excluded_entity_uuids']
-            if not isinstance(excluded, list) or not all(isinstance(u, str) for u in excluded):
-                return jsonify({
-                    "success": False,
-                    "error": "excluded_entity_uuids must be a list of entity uuids"
-                }), 400
-            state.excluded_entity_uuids = excluded
 
         # ========== 同步获取实体数量（在后台任务启动前） ==========
         # 这样前端在调用prepare后立即就能获取到预期Agent总数
@@ -790,6 +818,7 @@ def prepare_simulation():
                 "status": "preparing",
                 "message": t('api.prepareStarted'),
                 "already_prepared": False,
+                "model_mix_cleared": model_mix_cleared,
                 "expected_entities_count": state.entities_count,  # 预期的Agent总数
                 "entity_types": state.entity_types  # 实体类型列表
             }

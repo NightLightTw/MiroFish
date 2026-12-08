@@ -9,7 +9,7 @@ from app.config import Config
 from app.services import oasis_profile_generator as generator_module
 from app.services import simulation_manager as simulation_manager_module
 from app.services.entity_roster import build_roster, likely_duplicates
-from app.services.simulation_manager import SimulationManager, SimulationState
+from app.services.simulation_manager import SimulationManager, SimulationState, SimulationStatus
 from app.services.zep_entity_reader import EntityNode, FilteredEntities
 
 
@@ -273,3 +273,65 @@ def test_prepare_status_without_a_running_task_does_not_start_one(tmp_path, monk
 
     assert status["status"] == "not_started"
     assert seen == {}
+
+
+def _mark_prepared(tmp_path, excluded, status):
+    """A simulation whose personas and config were built for `excluded`."""
+    SimulationManager()._save_simulation_state(SimulationState(
+        simulation_id="sim_api", project_id="project", graph_id="graph", status=status,
+        profiles_generated=True, config_generated=True, excluded_entity_uuids=excluded,
+    ))
+    sim_dir = tmp_path / "sim_api"
+    (sim_dir / "reddit_profiles.json").write_text("[]", encoding="utf-8")
+    (sim_dir / "twitter_profiles.csv").write_text("", encoding="utf-8")
+    (sim_dir / "simulation_config.json").write_text(json.dumps({
+        "agent_configs": [{"agent_id": 0}],
+        "model_mix": {"choices": [], "overrides": {}, "assignments": {"0": {"provider": "p", "model": "m"}}},
+    }), encoding="utf-8")
+
+
+def test_confirming_a_different_roster_rebuilds_a_prepared_simulation(tmp_path, monkeypatch):
+    laura, ana, marco = entities = [_entity("Laura"), _entity("Ana"), _entity("Marco")]
+    seen = {}
+    _stub_generators(monkeypatch, seen)
+    client = _prepare_client(tmp_path, monkeypatch, entities)
+    _mark_prepared(tmp_path, [marco.uuid], SimulationStatus.FAILED)
+
+    started = client.post("/api/simulation/prepare", json={
+        "simulation_id": "sim_api", "excluded_entity_uuids": [laura.uuid],
+    }).json["data"]
+
+    assert started["already_prepared"] is False
+    assert started["model_mix_cleared"] is True
+    assert _wait_for_prepare(client, started["task_id"])["status"] == "completed"
+    assert seen["profiles"] == seen["configs"] == ["Ana", "Marco"]
+    saved = json.loads((tmp_path / "sim_api" / "state.json").read_text(encoding="utf-8"))
+    assert saved["excluded_entity_uuids"] == [laura.uuid]
+    config = json.loads((tmp_path / "sim_api" / "simulation_config.json").read_text(encoding="utf-8"))
+    assert "model_mix" not in config
+
+    seen.clear()
+    again = client.post("/api/simulation/prepare", json={
+        "simulation_id": "sim_api", "excluded_entity_uuids": [laura.uuid],
+    }).json["data"]
+
+    assert again["already_prepared"] is True
+    assert seen == {}
+
+
+def test_a_different_roster_is_refused_while_the_simulation_runs(tmp_path, monkeypatch):
+    laura, marco = entities = [_entity("Laura"), _entity("Marco")]
+    seen = {}
+    _stub_generators(monkeypatch, seen)
+    client = _prepare_client(tmp_path, monkeypatch, entities)
+    _mark_prepared(tmp_path, [marco.uuid], SimulationStatus.RUNNING)
+
+    response = client.post("/api/simulation/prepare", json={
+        "simulation_id": "sim_api", "excluded_entity_uuids": [laura.uuid],
+    })
+
+    assert response.status_code == 409
+    assert seen == {}
+    saved = json.loads((tmp_path / "sim_api" / "state.json").read_text(encoding="utf-8"))
+    assert saved["excluded_entity_uuids"] == [marco.uuid]
+    assert saved["status"] == "running"

@@ -528,6 +528,7 @@
     "simInstanceCreated": "模拟实例已创建: {id}",
     "preparingSimEnv": "正在准备模拟环境...",
     "detectedExistingPrep": "检测到已有完成的准备工作，直接使用",
+    "modelMixCleared": "角色将重新生成，原有的模型组合已清除，请在准备完成后重新选择模型。",
     "prepareTaskStarted": "准备任务已启动",
     "prepareTaskId": "  └─ Task ID: {taskId}",
     "zepEntitiesFound": "从Zep图谱读取到 {count} 个实体",

@@ -897,6 +897,9 @@ const startPrepareSimulation = async (excludedUuids) => {
       taskId.value = res.data.task_id
       addLog(t('log.prepareTaskStarted'))
       addLog(t('log.prepareTaskId', { taskId: res.data.task_id }))
+      if (res.data.model_mix_cleared) {
+        addLog(t('log.modelMixCleared'))
+      }
       
       // 立即设置预期Agent总数（从prepare接口返回值获取）
       if (res.data.expected_entities_count) {

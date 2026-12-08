@@ -528,6 +528,7 @@
     "simInstanceCreated": "Simulation instance created: {id}",
     "preparingSimEnv": "Preparing simulation environment...",
     "detectedExistingPrep": "Detected existing preparation, using it directly",
+    "modelMixCleared": "The agents are being rebuilt, so the model mix was cleared. Pick the models again once preparation finishes.",
     "prepareTaskStarted": "Preparation task started",
     "prepareTaskId": "  └─ Task ID: {taskId}",
     "zepEntitiesFound": "Found {count} entities from Zep graph",
