@@ -75,3 +75,13 @@ def test_partial_metadata_during_regeneration_does_not_hide_last_success(reports
     )
 
     assert ReportManager.get_report_by_simulation("sim_example").report_id == complete.report_id
+
+
+def test_history_links_the_report_the_report_api_serves():
+    from app.api.simulation import _get_report_id_for_simulation
+
+    complete = save_report("report_complete", "2026-10-01T12:00:00", ReportStatus.COMPLETED)
+    save_report("report_failed", "2026-10-01T12:05:00", ReportStatus.FAILED)
+
+    assert _get_report_id_for_simulation("sim_example") == complete.report_id
+    assert _get_report_id_for_simulation("sim_missing") is None
