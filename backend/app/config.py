@@ -31,6 +31,10 @@ class Config:
     
     # Zep配置
     ZEP_API_KEY = os.environ.get('ZEP_API_KEY')
+    # Graph builds keep polling while Zep reports progress. The build fails
+    # after the overall cap, or when nothing changes for the stall window.
+    ZEP_INGESTION_MAX_WAIT_SECONDS = int(os.environ.get('ZEP_INGESTION_MAX_WAIT_SECONDS', '14400'))
+    ZEP_INGESTION_STALL_SECONDS = int(os.environ.get('ZEP_INGESTION_STALL_SECONDS', '900'))
     
     # 文件上传配置
     MAX_CONTENT_LENGTH = 50 * 1024 * 1024  # 50MB

@@ -632,42 +632,66 @@ class GraphBuilderService:
         self,
         submission: BatchSubmission,
         progress_callback: Optional[Callable] = None,
-        timeout: int | None = None,
+        timeout: float | None = None,
+        stall_timeout: float | None = None,
     ) -> List[str]:
-        """Wait for a Batch API terminal state and validate every item."""
+        """Wait for a Batch API terminal state and validate every item.
 
-        timeout = timeout or ZEP_INGESTION_WAIT_TIMEOUT_SECONDS
-        start_time = time.time()
+        Polling continues while Zep reports progress. It stops after
+        ``timeout`` seconds overall, or after ``stall_timeout`` seconds in
+        which the batch status and item counts did not change.
+        """
+
+        timeout = timeout or Config.ZEP_INGESTION_MAX_WAIT_SECONDS
+        stall_timeout = stall_timeout or Config.ZEP_INGESTION_STALL_SECONDS
+        start_time = last_change = time.time()
+        last_seen = None
         terminal_states = {"succeeded", "partial", "failed", "invalid", "canceled"}
 
         while True:
-            if time.time() - start_time > timeout:
-                raise TimeoutError(
-                    f"Zep batch {submission.batch_id} did not finish within {timeout}s"
-                )
-
             summary = call_zep_read_with_retry(
                 lambda: self.client.batch.get(batch_id=submission.batch_id),
                 operation_name=f"poll batch {submission.batch_id}",
             )
+            now = time.time()
             status = getattr(summary, "status", None)
             progress = getattr(summary, "progress", None)
             percent = float(getattr(progress, "percent_complete", 0) or 0) / 100
+            completed = int(getattr(progress, "succeeded_items", 0) or 0)
+            seen = (
+                status,
+                percent,
+                completed,
+                getattr(progress, "processing_items", None),
+                getattr(progress, "failed_items", None),
+            )
+            if seen != last_seen:
+                last_seen = seen
+                last_change = now
             if progress_callback:
-                completed = int(getattr(progress, "succeeded_items", 0) or 0)
                 progress_callback(
                     t(
                         'progress.zepProcessing',
                         completed=completed,
                         total=submission.item_count,
                         pending=max(submission.item_count - completed, 0),
-                        elapsed=int(time.time() - start_time),
+                        elapsed=int(now - start_time),
                     ),
                     min(max(percent, 0.0), 1.0),
                 )
 
             if status in terminal_states:
                 break
+            if now - start_time > timeout:
+                raise TimeoutError(
+                    f"Zep batch {submission.batch_id} did not finish within "
+                    f"{int(timeout)}s ({completed}/{submission.item_count} done)"
+                )
+            if now - last_change > stall_timeout:
+                raise TimeoutError(
+                    f"Zep batch {submission.batch_id} reported no progress for "
+                    f"{int(stall_timeout)}s ({completed}/{submission.item_count} done)"
+                )
             time.sleep(3)
 
         items = self._list_batch_items(submission.batch_id)
