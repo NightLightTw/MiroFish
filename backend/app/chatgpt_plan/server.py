@@ -8,7 +8,14 @@ import httpx
 from flask import Flask, jsonify, request
 
 from .auth import AuthError, PlanAuth
-from .translate import UpstreamError, iter_sse_events, response_error, to_chat_completion, to_responses_request
+from .translate import (
+    USAGE_LIMIT_CODE,
+    UpstreamError,
+    iter_sse_events,
+    response_error,
+    to_chat_completion,
+    to_responses_request,
+)
 
 API_BASE = "https://api.openai.com/v1"
 DEFAULT_PORT = 8787
@@ -69,14 +76,14 @@ def create_app(auth: PlanAuth, http: Optional[httpx.Client] = None) -> Flask:
     @app.errorhandler(UpstreamError)
     def upstream_error(error: UpstreamError) -> Any:
         response = jsonify(error.body())
-        if error.status == 429:
+        if error.code == USAGE_LIMIT_CODE:
             # The plan is used up: the OpenAI SDK must fail now instead of retrying into the limit.
             response.headers["x-should-retry"] = "false"
         return response, error.status
 
     @app.errorhandler(AuthError)
     def auth_error(error: AuthError) -> Any:
-        return jsonify({"error": {"message": str(error), "type": "chatgpt_plan_error", "code": "not_signed_in"}}), 401
+        return jsonify({"error": {"message": str(error), "type": "chatgpt_plan_error", "code": "chatgpt_plan_auth"}}), 401
 
     @app.errorhandler(httpx.HTTPError)
     def network_error(error: httpx.HTTPError) -> Any:

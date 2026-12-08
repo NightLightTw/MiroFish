@@ -15,10 +15,11 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional
 from ..utils.cost_tracker import PLAN_BILLING
 
 USAGE_URL = "https://chatgpt.com/settings/usage"
+USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
 
 # Upstream error code -> the HTTP status OpenAI documents for it.
 _ERROR_STATUS = {
-    "subscription_sharing_usage_limit_exceeded": 429,
+    USAGE_LIMIT_CODE: 429,
     "subscription_sharing_usage_unavailable": 503,
     "subscription_sharing_user_unavailable": 503,
     "subscription_sharing_unsupported_capability": 400,
@@ -43,7 +44,7 @@ class UpstreamError(Exception):
 def response_error(code: Optional[str], message: Optional[str], status: Optional[int] = None) -> UpstreamError:
     """Build the error for an upstream code, saying where to look when the plan is used up."""
     text = message or code or "upstream request failed"
-    if code == "subscription_sharing_usage_limit_exceeded":
+    if code == USAGE_LIMIT_CODE:
         text = (
             f"ChatGPT plan usage limit reached ({code}). Nothing was billed elsewhere. "
             f"Check the plan and this app's weekly limit at {USAGE_URL}. Upstream said: {text}"
