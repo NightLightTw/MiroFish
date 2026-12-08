@@ -162,6 +162,7 @@ try:
     from camel.models import ModelFactory
     from camel.types import ModelPlatformType
     from app.utils.agent_memory import bound_agent_memory
+    from app.utils.model_mix import apply_agent_models
     import oasis
     from oasis import (
         ActionType,
@@ -1142,6 +1143,9 @@ async def run_twitter_simulation(
         model=model,
         available_actions=TWITTER_ACTIONS,
     )
+    mixed = apply_agent_models(result.agent_graph, config)
+    if mixed:
+        log_info(f"model mix: {len(mixed)} agents on {sorted(set(mixed.values()))}")
     bound_agent_memory(result.agent_graph)
     
     # 从配置文件获取 Agent 真实名称映射（使用 entity_name 而非默认的 Agent_X）
@@ -1334,6 +1338,9 @@ async def run_reddit_simulation(
         model=model,
         available_actions=REDDIT_ACTIONS,
     )
+    mixed = apply_agent_models(result.agent_graph, config)
+    if mixed:
+        log_info(f"model mix: {len(mixed)} agents on {sorted(set(mixed.values()))}")
     bound_agent_memory(result.agent_graph)
     
     # 从配置文件获取 Agent 真实名称映射（使用 entity_name 而非默认的 Agent_X）

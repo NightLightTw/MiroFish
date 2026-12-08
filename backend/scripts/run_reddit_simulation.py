@@ -120,6 +120,7 @@ try:
     from camel.models import ModelFactory
     from camel.types import ModelPlatformType
     from app.utils.agent_memory import bound_agent_memory
+    from app.utils.model_mix import apply_agent_models
     import oasis
     from oasis import (
         ActionType,
@@ -569,6 +570,9 @@ class RedditSimulationRunner:
             model=model,
             available_actions=self.AVAILABLE_ACTIONS,
         )
+        mixed = apply_agent_models(self.agent_graph, self.config)
+        if mixed:
+            print(f"model mix: {len(mixed)} agents on {sorted(set(mixed.values()))}")
         bound_agent_memory(self.agent_graph)
         
         db_path = self._get_db_path()
