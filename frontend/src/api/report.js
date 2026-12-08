@@ -49,3 +49,12 @@ export const getReport = (reportId) => {
 export const chatWithReport = (data) => {
   return service.post('/api/report/chat', data)
 }
+
+/**
+ * 报告下载链接（后端以附件返回，浏览器打开即下载）
+ * @param {string} reportId
+ * @param {'md'|'pdf'} format
+ */
+export const getReportDownloadUrl = (reportId, format = 'md') => {
+  return `${service.defaults.baseURL}/api/report/${reportId}/download?format=${format}`
+}
