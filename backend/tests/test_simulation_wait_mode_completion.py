@@ -57,7 +57,9 @@ def _patch_state_io(monkeypatch, tmp_path, state, synced):
     )
 
 
-def _run_monitor_until_completed(monkeypatch, simulation_id, process, state):
+def _run_monitor_until_completed(
+    monkeypatch, simulation_id, process, state, log_offsets=(0, 0)
+):
     """Drive the monitor loop, then close the interview environment.
 
     The process exits on the first tick after a terminal status, or after a
@@ -77,7 +79,7 @@ def _run_monitor_until_completed(monkeypatch, simulation_id, process, state):
     monkeypatch.setattr(runner_module.time, "sleep", fake_sleep)
     SimulationRunner._processes[simulation_id] = process
     try:
-        SimulationRunner._monitor_simulation(simulation_id)
+        SimulationRunner._monitor_simulation(simulation_id, log_offsets=log_offsets)
     finally:
         SimulationRunner._processes.pop(simulation_id, None)
         SimulationRunner._graph_memory_enabled.pop(simulation_id, None)
@@ -541,3 +543,20 @@ def test_report_gate_accepts_a_completed_run_with_a_live_env(monkeypatch):
 
     assert status == 404
     assert process.poll() is None
+
+
+def test_restart_does_not_complete_on_the_previous_runs_simulation_end(
+    monkeypatch, tmp_path
+):
+    simulation_id = "sim-wait-mode-stale-log"
+    state = _completed_run(monkeypatch, tmp_path, simulation_id)
+    log = tmp_path / simulation_id / "twitter" / "actions.jsonl"
+    process = _IdleInterviewProcess()
+
+    _run_monitor_until_completed(
+        monkeypatch, simulation_id, process, state, log_offsets=(log.stat().st_size, 0)
+    )
+
+    # The process exited cleanly after idle ticks; the stale line was never read.
+    assert state.twitter_completed is False
+    assert state.completed_at is not None

@@ -571,6 +571,16 @@ class SimulationRunner:
             env['PYTHONUTF8'] = '1'  # Python 3.7+ 支持，让所有 open() 默认使用 UTF-8
             env['PYTHONIOENCODING'] = 'utf-8'  # 确保 stdout/stderr 使用 UTF-8
             
+            # The scripts append to the action logs. A restart without force
+            # must not read the previous run's simulation_end as its own.
+            log_offsets = tuple(
+                os.path.getsize(path) if os.path.exists(path) else 0
+                for path in (
+                    os.path.join(sim_dir, "twitter", "actions.jsonl"),
+                    os.path.join(sim_dir, "reddit", "actions.jsonl"),
+                )
+            )
+
             # 设置工作目录为模拟目录（数据库等文件会生成在此）
             # 使用 start_new_session=True 创建新的进程组，确保可以通过 os.killpg 终止所有子进程
             process = subprocess.Popen(
@@ -590,7 +600,7 @@ class SimulationRunner:
 
             monitor_thread = threading.Thread(
                 target=cls._monitor_simulation,
-                args=(simulation_id, current_locale),
+                args=(simulation_id, current_locale, log_offsets),
                 daemon=True
             )
 
@@ -654,7 +664,12 @@ class SimulationRunner:
         return state
     
     @classmethod
-    def _monitor_simulation(cls, simulation_id: str, locale: str = 'zh'):
+    def _monitor_simulation(
+        cls,
+        simulation_id: str,
+        locale: str = 'zh',
+        log_offsets: tuple = (0, 0),
+    ):
         """监控模拟进程，解析动作日志"""
         set_locale(locale)
         sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
@@ -669,8 +684,7 @@ class SimulationRunner:
         if not process or not state:
             return
         
-        twitter_position = 0
-        reddit_position = 0
+        twitter_position, reddit_position = log_offsets
         
         plan_usage = cls._plan_usage_tracker(simulation_id)
         if plan_usage:
