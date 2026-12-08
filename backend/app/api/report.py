@@ -552,15 +552,19 @@ def download_report(report_id: str):
         md_path = ReportManager._get_report_markdown_path(report_id)
 
         if fmt == 'pdf':
-            from ..utils.report_pdf import markdown_to_pdf_bytes
+            from ..utils.report_pdf import ReportPdfError, markdown_to_pdf_bytes
 
             if os.path.exists(md_path):
                 with open(md_path, 'r', encoding='utf-8') as f:
                     md_text = f.read()
             else:
                 md_text = report.markdown_content or ''
+            try:
+                pdf_bytes = markdown_to_pdf_bytes(md_text)
+            except ReportPdfError as e:
+                return jsonify({"success": False, "error": str(e)}), 422
             return send_file(
-                io.BytesIO(markdown_to_pdf_bytes(md_text)),
+                io.BytesIO(pdf_bytes),
                 mimetype='application/pdf',
                 as_attachment=True,
                 download_name=f"{report_id}.pdf"

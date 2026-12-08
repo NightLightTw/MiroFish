@@ -46,3 +46,28 @@ def test_download_defaults_to_markdown(client):
 
 def test_download_rejects_unknown_format(client):
     assert client.get("/api/report/report_fixture/download?format=docx").status_code == 400
+
+
+OVERSIZED_CELL = "long text " * 3000
+OVERSIZED_TABLE = "# 標題\n\n| 欄位 | 數值 |\n|---|---|\n| %s | 高 |\n\n結尾段落\n" % OVERSIZED_CELL
+
+
+def test_table_row_taller_than_a_page_still_renders_every_word():
+    text = pdf_text(markdown_to_pdf_bytes(OVERSIZED_TABLE))
+    assert text.count("long") == 3000
+    assert "結尾段落" in text
+
+
+def test_tables_that_fit_stay_tables_next_to_an_oversized_one():
+    data = markdown_to_pdf_bytes(MARKDOWN + "\n" + OVERSIZED_TABLE)
+    assert any(page.find_tables().tables for page in fitz.open("pdf", data))
+
+
+def test_document_over_the_page_cap_is_a_controlled_error(client, monkeypatch):
+    monkeypatch.setattr("app.utils.report_pdf.MAX_PAGES", 2)
+    md_path = ReportManager._get_report_markdown_path("report_fixture")
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write("段落文字\n\n" * 400)
+    response = client.get("/api/report/report_fixture/download?format=pdf")
+    assert response.status_code == 422
+    assert response.get_json()["success"] is False

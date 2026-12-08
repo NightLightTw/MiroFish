@@ -2,6 +2,7 @@
 
 import io
 import os
+import re
 from functools import lru_cache
 
 import fitz
@@ -31,6 +32,9 @@ th, td { border: 1px solid #bbb; padding: 3pt 5pt; }
 hr { border: 0; border-top: 1px solid #ccc; }
 """
 
+# A report runs to tens of pages. The cap bounds a layout that never ends.
+MAX_PAGES = 1000
+
 
 @lru_cache(maxsize=1)
 def _font_setup():
@@ -59,8 +63,13 @@ def _font_setup():
     return archive, _CSS % {"family": "sans-serif"}
 
 
-def markdown_to_pdf_bytes(md_text: str) -> bytes:
-    html = markdown.markdown(md_text, extensions=["extra", "sane_lists"])
+class ReportPdfError(Exception):
+    """The report cannot be laid out as a PDF."""
+
+
+def _layout(html: str):
+    """Lay the HTML out on A4 pages. Return the PDF bytes, or None when the
+    layout stops advancing because a block is taller than a page."""
     archive, css = _font_setup()
     story = fitz.Story(html=html, user_css=css, archive=archive)
 
@@ -69,15 +78,53 @@ def markdown_to_pdf_bytes(md_text: str) -> bytes:
     page_rect = fitz.paper_rect("a4")
     content_rect = page_rect + (54, 54, -54, -54)
 
-    more = True
+    more, pages, previous = True, 0, None
     while more:
+        if pages == MAX_PAGES:
+            raise ReportPdfError("report is longer than %d PDF pages" % MAX_PAGES)
         device = writer.begin_page(page_rect)
-        more, _ = story.place(content_rect)
+        more, filled = story.place(content_rect)
         story.draw(device)
         writer.end_page()
+        pages += 1
+        # A block that fits no page leaves each page mostly empty and identical.
+        # A page of ordinary text that repeats is full, so it never matches.
+        stalled = (
+            more
+            and filled == previous
+            and filled[3] - filled[1] < content_rect.height / 2
+        )
+        if stalled:
+            return None
+        previous = filled
     writer.close()
+    return buffer.getvalue()
+
+
+def _table_as_paragraphs(match) -> str:
+    """Rewrite a table that fits no page as one wrapped paragraph per row."""
+    table = match.group(0)
+    if _layout(table) is not None:
+        return table
+    rows = re.findall(r"<tr>(.*?)</tr>", table, flags=re.S)
+    return "".join(
+        "<p>%s</p>" % " | ".join(
+            cell.strip() for cell in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, flags=re.S)
+        )
+        for row in rows
+    )
+
+
+def markdown_to_pdf_bytes(md_text: str) -> bytes:
+    html = markdown.markdown(md_text, extensions=["extra", "sane_lists"])
+    pdf = _layout(html)
+    if pdf is None:
+        # MuPDF cannot split a table row across pages.
+        pdf = _layout(re.sub(r"<table>.*?</table>", _table_as_paragraphs, html, flags=re.S))
+    if pdf is None:
+        raise ReportPdfError("report has a block that does not fit on a page")
 
     # The writer embeds whole fonts (tens of MB for a CJK collection).
-    doc = fitz.open("pdf", buffer.getvalue())
+    doc = fitz.open("pdf", pdf)
     doc.subset_fonts()
     return doc.tobytes(garbage=3, deflate=True)
