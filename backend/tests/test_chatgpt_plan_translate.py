@@ -222,3 +222,23 @@ def test_interrupted_stream_is_an_error():
         to_chat_completion([{"type": "response.output_item.done", "item": text_item("partial")}], "gpt-x")
 
     assert raised.value.status == 502
+
+
+def test_json_schema_without_strict_is_sent_non_strict():
+    body = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "hi"}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "X", "schema": {"type": "object"}}},
+    }
+    assert to_responses_request(body)["text"]["format"] == {
+        "type": "json_schema", "strict": False, "name": "X", "schema": {"type": "object"},
+    }
+
+
+def test_json_schema_keeps_an_explicit_strict():
+    body = {
+        "model": "m",
+        "messages": [{"role": "user", "content": "hi"}],
+        "response_format": {"type": "json_schema", "json_schema": {"name": "X", "strict": True, "schema": {"type": "object"}}},
+    }
+    assert to_responses_request(body)["text"]["format"]["strict"] is True

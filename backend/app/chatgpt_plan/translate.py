@@ -78,7 +78,8 @@ def _tool(tool: Dict[str, Any]) -> Dict[str, Any]:
 
 def _text_format(response_format: Dict[str, Any]) -> Dict[str, Any]:
     if response_format.get("type") == "json_schema":
-        return {"type": "json_schema", **response_format["json_schema"]}
+        # Chat Completions treats a schema without "strict" as non-strict; the plan route defaults to strict.
+        return {"type": "json_schema", "strict": False, **response_format["json_schema"]}
     return {"type": response_format.get("type")}
 
 
