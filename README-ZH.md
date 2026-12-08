@@ -237,6 +237,19 @@ LLM_BOOST_MODEL_NAME=<模型 id>
 - 費用面板會照常記錄這些呼叫的 token 數，金額記為 0，紀錄中的 `cost_source` 為 `chatgpt_plan`，彙總結果以 `plan_calls` 表示有多少次呼叫用的是訂閱額度。
 - 這條路徑不接受 `temperature`、`top_p` 與輸出 token 上限，轉接服務會自動略過這些參數。
 
+**5. 查看方案用量**
+
+Sign in with ChatGPT 這條路徑不回報用量，MiroFish 改透過已安裝的 Codex CLI 讀取，因此需要先安裝 Codex CLI，並用**同一個 ChatGPT 帳號**執行 `codex login`。MiroFish 不會讀取 Codex 的憑證。
+
+```bash
+uv run python -m app.chatgpt_plan usage   # 五小時與每週額度已用的百分比與重置時間
+```
+
+- 有角色使用 ChatGPT 方案的模擬，會在開始、執行中每五分鐘與結束時，把用量寫進該次模擬的 `cost_log.jsonl`（`kind` 為 `plan_usage`，不計入呼叫次數）。
+- 費用面板會顯示目前用量，以及每個模擬最近一次執行用掉多少百分點。用量是整個方案共用的，同時間在 Codex 或 ChatGPT 的其他使用也會算進去。
+- 五小時額度超過 80% 與 95% 時，`simulation.log` 與後端日誌會各出現一行警告。模擬不會自動停止。
+- 你在 ChatGPT 設定裡為這個 App 設的每週上限無法讀取，這裡只看得到整個方案的額度。
+
 ### 四、讓不同角色用不同模型（選用）
 
 預設每個平台的所有角色共用 `.env` 裡的一個模型。若想提高觀點多樣性，可在第 2 步「環境搭建」最下方的「模型組合」為單次模擬挑選多個模型：
