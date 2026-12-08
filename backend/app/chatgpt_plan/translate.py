@@ -12,8 +12,8 @@ import time
 from itertools import chain
 from typing import Any, Dict, Iterable, Iterator, List, Optional
 
-# The marker cost_tracker reads to record a call as plan allowance, not dollars.
-PLAN_BILLING = "chatgpt_plan"
+from ..utils.cost_tracker import PLAN_BILLING
+
 USAGE_URL = "https://chatgpt.com/settings/usage"
 
 # Upstream error code -> the HTTP status OpenAI documents for it.

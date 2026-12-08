@@ -187,3 +187,19 @@ def test_parallel_profile_generation_keeps_phase_tags(project_log):
     calls = [r for r in read_records(str(project_log)) if r.get("model")]
     assert len(calls) == 4
     assert {r["phase"] for r in calls} == {"prepare"}
+
+
+def test_chatgpt_plan_calls_cost_nothing_and_are_marked(project_log):
+    usage = SimpleNamespace(prompt_tokens=1000, completion_tokens=100, billing="chatgpt_plan")
+    with cost_context(Phase.PREPARE, project_id=PID):
+        create_chat_completion(fake_client(usage), model="gpt-plan-model", messages=[])
+
+    event = next(r for r in read_records(str(project_log)) if r.get("kind") != "phase")
+    assert (event["prompt_tokens"], event["completion_tokens"]) == (1000, 100)
+    assert (event["cost_usd"], event["cost_source"]) == (0.0, "chatgpt_plan")
+
+    result = aggregate([event, _event("prepare", cost=0.5)])
+    assert result["totals"]["cost_usd"] == pytest.approx(0.5)
+    assert result["totals"]["cost_complete"] is True
+    assert (result["totals"]["calls"], result["totals"]["plan_calls"]) == (2, 1)
+    assert result["phases"][0]["plan_calls"] == 1

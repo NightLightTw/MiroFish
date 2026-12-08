@@ -24,6 +24,8 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 COST_LOG_NAME = "cost_log.jsonl"
+# usage.billing value the ChatGPT plan shim sends: the call drew on plan allowance, not dollars.
+PLAN_BILLING = "chatgpt_plan"
 PROJECT_ID_RE = re.compile(r"^proj_[0-9a-f]{12}$")
 
 
@@ -167,6 +169,8 @@ def record_usage(
         completion = int(_field(usage, "completion_tokens") or 0)
         if usage is None:  # provider sent no usage: tokens unknown, never a made-up zero cost
             cost, source = None, "unknown"
+        elif _field(usage, "billing") == PLAN_BILLING:
+            cost, source = 0.0, PLAN_BILLING
         else:
             cost, source = resolve_cost(model, prompt, completion, _field(usage, "cost"))
         _append(
@@ -285,6 +289,7 @@ def _blank(phase: str, simulation_id: Optional[str]) -> Dict[str, Any]:
         "phase": phase,
         "simulation_id": simulation_id,
         "calls": 0,
+        "plan_calls": 0,
         "prompt_tokens": 0,
         "completion_tokens": 0,
         "cost_usd": 0.0,
@@ -294,7 +299,10 @@ def _blank(phase: str, simulation_id: Optional[str]) -> Dict[str, Any]:
 
 
 def aggregate(records: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
-    """Per (phase, simulation) rows plus totals. A row is incomplete if any call lacks a cost."""
+    """Per (phase, simulation) rows plus totals. A row is incomplete if any call lacks a cost.
+
+    ``plan_calls`` counts calls paid by ChatGPT plan allowance, which add tokens but no dollars.
+    """
     rows: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
     seen_spans = set()
     for rec in records:
@@ -309,6 +317,7 @@ def aggregate(records: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
                 row["duration_s"] += _seconds(rec)
             continue
         row["calls"] += 1
+        row["plan_calls"] += rec.get("cost_source") == PLAN_BILLING
         row["prompt_tokens"] += rec.get("prompt_tokens") or 0
         row["completion_tokens"] += rec.get("completion_tokens") or 0
         if rec.get("cost_usd") is None:
@@ -322,6 +331,7 @@ def aggregate(records: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     for r in ordered:
         r["duration_s"] = round(r["duration_s"], 3)
         total["calls"] += r["calls"]
+        total["plan_calls"] += r["plan_calls"]
         total["prompt_tokens"] += r["prompt_tokens"]
         total["completion_tokens"] += r["completion_tokens"]
         total["cost_usd"] += r["cost_usd"]
