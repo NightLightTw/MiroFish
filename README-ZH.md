@@ -176,6 +176,67 @@ docker compose up -d
 
 > 在 `docker-compose.yml` 中已通过注释提供加速镜像地址，可按需替换
 
+### 三、用 ChatGPT 訂閱額度執行（選用）
+
+MiroFish 可以透過 OpenAI 官方的 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 使用你自己的 ChatGPT 方案額度，不走 API 計費。做法是在本機啟動一個轉接服務，它接收 OpenAI 相容的 Chat Completions 請求，改用你的登入憑證呼叫官方的 `https://api.openai.com/v1/responses`。
+
+**1. 登入（只需一次）**
+
+```bash
+cd backend
+uv run python -m app.chatgpt_plan login
+```
+
+瀏覽器會開啟 ChatGPT 的授權頁，同意後回到終端機即完成。登入用的回呼位址是 `http://127.0.0.1:1455/auth/callback`，若 1455 埠被占用（例如 Codex CLI 正在登入），加上 `--port 其他埠號`。憑證存在使用者目錄的 `~/.mirofish/chatgpt_plan.json`，不在專案資料夾內，請勿提交或分享這個檔案。
+
+```bash
+uv run python -m app.chatgpt_plan status   # 查看登入狀態與存取權杖剩餘時間
+uv run python -m app.chatgpt_plan logout   # 撤銷登入並清除本機權杖
+uv run python -m app.chatgpt_plan login --new   # 改用另一個 ChatGPT 帳號
+```
+
+**2. 啟動轉接服務**
+
+另開一個終端機，模擬與報告執行期間都要保持開啟：
+
+```bash
+cd backend
+uv run python -m app.chatgpt_plan serve   # 預設 http://127.0.0.1:8787/v1，可用 --port 更改
+```
+
+存取權杖約一小時到期，轉接服務會自動更新。同一份憑證請只開一個轉接服務。
+
+**3. 把平台指到轉接服務**
+
+先查詢你的帳號可用的模型：
+
+```bash
+curl http://127.0.0.1:8787/v1/models
+```
+
+再編輯根目錄的 `.env`。`LLM_*` 這組供整個後端（圖譜、人設、報告）與 Twitter 模擬使用，`LLM_BOOST_*` 這組只供平行模擬中的 Reddit 使用，兩組可以分別指向不同服務，方便逐平台比較：
+
+```env
+# 後端與 Twitter 走 ChatGPT 訂閱額度
+LLM_API_KEY=chatgpt-plan
+LLM_BASE_URL=http://127.0.0.1:8787/v1
+LLM_MODEL_NAME=<模型 id>
+
+# Reddit 走 ChatGPT 訂閱額度
+LLM_BOOST_API_KEY=chatgpt-plan
+LLM_BOOST_BASE_URL=http://127.0.0.1:8787/v1
+LLM_BOOST_MODEL_NAME=<模型 id>
+```
+
+金鑰欄位不會被使用，但不可留空。修改 `.env` 後需重新啟動後端。
+
+**4. 額度與費用**
+
+- 用量記在你的 ChatGPT 方案上。請到 [ChatGPT 設定 → Usage](https://chatgpt.com/settings/usage) 為這個 App 設定每週用量上限（方案的 10% 到 100%）。Plus 方案另有與其他 App 共用的五小時用量限制。
+- 額度用完時，OpenAI 會回傳 `subscription_sharing_usage_limit_exceeded`，轉接服務會以 HTTP 429 原樣回報並停止該請求，不會自動改用付費 API。
+- 費用面板會照常記錄這些呼叫的 token 數，金額記為 0，紀錄中的 `cost_source` 為 `chatgpt_plan`，彙總結果以 `plan_calls` 表示有多少次呼叫用的是訂閱額度。
+- 這條路徑不接受 `temperature`、`top_p` 與輸出 token 上限，轉接服務會自動略過這些參數。
+
 ## 📬 更多交流
 
 <div align="center">
