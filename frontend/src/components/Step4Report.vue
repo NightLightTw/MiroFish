@@ -136,6 +136,11 @@
             </svg>
           </button>
 
+          <div v-if="isComplete && reportId" class="download-row">
+            <a class="download-btn" :href="getReportDownloadUrl(reportId, 'pdf')" download>{{ $t('step4.downloadPdf') }}</a>
+            <a class="download-btn" :href="getReportDownloadUrl(reportId, 'md')" download>{{ $t('step4.downloadMarkdown') }}</a>
+          </div>
+
           <div class="workflow-divider"></div>
         </div>
 
@@ -393,7 +398,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick, h, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getAgentLog, getConsoleLog } from '../api/report'
+import { getAgentLog, getConsoleLog, getReportDownloadUrl } from '../api/report'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -3431,6 +3436,30 @@ watch(() => props.reportId, (newId) => {
 
 .next-step-btn:hover svg {
   transform: translateX(4px);
+}
+
+.download-row {
+  display: flex;
+  gap: 8px;
+  margin: 8px 20px 0 20px;
+}
+
+.download-btn {
+  flex: 1;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  color: #1F2937;
+  background: #FFFFFF;
+  border: 1px solid #D1D5DB;
+  border-radius: 8px;
+  transition: background 0.2s ease;
+}
+
+.download-btn:hover {
+  background: #F3F4F6;
 }
 
 /* Workflow Empty */
