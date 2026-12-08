@@ -207,3 +207,30 @@ def test_tracker_never_raises_and_says_why_usage_is_not_tracked(codex, monkeypat
 
     assert len(warnings) == 1 and "not tracked" in warnings[0]
     assert not (tmp_path / SID / "cost_log.jsonl").exists()
+
+
+def test_runner_tracks_only_plan_runs_and_warns_into_the_simulation_log(codex, tmp_path, monkeypatch):
+    import io
+
+    from app.services.simulation_runner import SimulationRunner
+
+    for name in ("LLM_BASE_URL", "LLM_BOOST_BASE_URL", "CHATGPT_PLAN_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(SimulationRunner, "RUN_STATE_DIR", str(tmp_path))
+    (tmp_path / SID).mkdir()
+    config = tmp_path / SID / "simulation_config.json"
+
+    config.write_text(json.dumps({"agent_configs": []}), encoding="utf-8")
+    assert SimulationRunner._plan_usage_tracker(SID) is None
+
+    config.write_text(json.dumps({"model_mix": {"assignments": {"0": {"provider": "chatgpt_plan"}}}}), encoding="utf-8")
+    log = io.StringIO()
+    monkeypatch.setitem(SimulationRunner._stdout_files, SID, log)
+    high = json.loads(json.dumps(LIMITS))
+    high["rateLimits"]["primary"]["usedPercent"] = 85
+    codex(*ok_replies(high))
+
+    SimulationRunner._plan_usage_tracker(SID).record("start")
+
+    assert "5-hour ChatGPT plan usage is at 85% (crossed 80%)" in log.getvalue()
+    assert log.getvalue().endswith("\n")

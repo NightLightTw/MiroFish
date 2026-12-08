@@ -22,6 +22,7 @@ from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
 from ..utils.cost_tracker import COST_LOG_NAME, CostContext, Phase, record_span
+from ..chatgpt_plan.usage import UsageTracker, uses_plan
 from ..utils.zep import (
     ZEP_HTTP_REQUEST_TIMEOUT_SECONDS,
     ZEP_INGESTION_WAIT_TIMEOUT_SECONDS,
@@ -365,6 +366,29 @@ class SimulationRunner:
         record_span(ctx, state.started_at, state.completed_at, state.runner_status.value)
 
     @classmethod
+    def _plan_usage_tracker(cls, simulation_id: str) -> Optional[UsageTracker]:
+        """A tracker when this run draws on the ChatGPT plan, else None."""
+        sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
+        try:
+            with open(os.path.join(sim_dir, "simulation_config.json"), encoding='utf-8') as f:
+                if not uses_plan(json.load(f)):
+                    return None
+        except Exception:
+            return None
+
+        def warn(message: str):
+            logger.warning(f"{simulation_id}: {message}")
+            try:
+                # The subprocess writes simulation.log through this same handle, so the line lands in order.
+                log_file = cls._stdout_files[simulation_id]
+                log_file.write(message + "\n")
+                log_file.flush()
+            except Exception:
+                pass
+
+        return UsageTracker(sim_dir, warn)
+
+    @classmethod
     def _save_run_state(cls, state: SimulationRunState):
         """保存运行状态到文件"""
         sim_dir = os.path.join(cls.RUN_STATE_DIR, state.simulation_id)
@@ -646,6 +670,10 @@ class SimulationRunner:
         twitter_position = 0
         reddit_position = 0
         
+        plan_usage = cls._plan_usage_tracker(simulation_id)
+        if plan_usage:
+            plan_usage.record("start")
+
         monitor_error: Exception | None = None
         exit_code: int | None = None
         try:
@@ -664,6 +692,8 @@ class SimulationRunner:
                 
                 # 更新状态
                 cls._save_run_state(state)
+                if plan_usage:
+                    plan_usage.tick()
                 time.sleep(2)
             
             # 进程结束后，最后读取一次日志
@@ -755,7 +785,10 @@ class SimulationRunner:
                     else:
                         logger.error(f"模拟失败: {simulation_id}, error={state.error}")
                 cls._manual_stop_requests.discard(simulation_id)
-            
+
+            if plan_usage:
+                plan_usage.record("end")
+
             # 清理进程资源
             cls._processes.pop(simulation_id, None)
             cls._action_queues.pop(simulation_id, None)
