@@ -144,6 +144,7 @@
     "rosterStart": "Generate {count} agent personas",
     "rosterLoading": "Loading candidate agents…",
     "rosterLoadFailed": "Could not load candidate agents: {error}",
+    "statusLoadFailed": "Could not read the simulation status: {error}",
     "rosterRetry": "Retry",
     "unknownProfession": "Unknown profession",
     "noBio": "No bio available",

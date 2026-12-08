@@ -63,6 +63,10 @@
 
           <!-- Roster picker: who becomes an agent, confirmed before prepare -->
           <div v-if="rosterLoading" class="roster-note">{{ $t('step2.rosterLoading') }}</div>
+          <div v-else-if="entryError" class="roster-note">
+            {{ $t('step2.statusLoadFailed', { error: entryError }) }}
+            <button class="roster-link" @click="enterStep">{{ $t('step2.rosterRetry') }}</button>
+          </div>
           <div v-else-if="rosterError" class="roster-note">
             {{ $t('step2.rosterLoadFailed', { error: rosterError }) }}
             <button class="roster-link" @click="loadRoster">{{ $t('step2.rosterRetry') }}</button>
@@ -682,6 +686,7 @@ import {
   getSimulationConfigRealtime
 } from '../api/simulation'
 import ModelMixPanel from './ModelMixPanel.vue'
+import { step2Entry } from './step2Entry'
 
 const { t } = useI18n()
 
@@ -825,6 +830,7 @@ const roster = ref(null)
 const rosterSkipped = ref([])
 const rosterLoading = ref(false)
 const rosterError = ref('')
+const entryError = ref('')
 const pickedCount = computed(() => (roster.value || []).filter(row => row.ticked).length)
 
 const setAllTicked = (ticked) => {
@@ -1170,17 +1176,42 @@ watch(() => props.systemLogs?.length, () => {
   })
 })
 
-onMounted(async () => {
+// Follow a preparation that is already running. Nothing here starts one.
+const resumePrepare = async () => {
+  phase.value = 1
+  emit('update-status', 'processing')
+  const res = await getPrepareStatus({ simulation_id: props.simulationId })
+  if (res.data.already_prepared) {
+    await loadPreparedData()
+  } else if (res.data.task_id) {
+    taskId.value = res.data.task_id
+    addLog(t('log.startPollingProgress'))
+    startPolling()
+    startProfilesPolling()
+  } else {
+    // The task died with the backend. The user confirms the roster again.
+    await loadRoster()
+  }
+}
+
+const enterStep = async () => {
+  entryError.value = ''
+  try {
+    const sim = await getSimulation(props.simulationId)
+    const entry = step2Entry(sim?.data?.status)
+    if (entry === 'roster') await loadRoster()
+    else if (entry === 'resume') await resumePrepare()
+    else if (entry === 'load') await loadPreparedData()
+    else entryError.value = t('common.unknownError')
+  } catch (err) {
+    entryError.value = err.message
+  }
+}
+
+onMounted(() => {
   if (!props.simulationId) return
   addLog(t('log.step2Init'))
-  // A simulation that has not been prepared yet (or failed to) shows the
-  // roster first. Anything further along resumes as before.
-  const sim = await getSimulation(props.simulationId).catch(() => null)
-  if (['created', 'failed'].includes(sim?.data?.status)) {
-    loadRoster()
-  } else {
-    startPrepareSimulation()
-  }
+  enterStep()
 })
 
 onUnmounted(() => {

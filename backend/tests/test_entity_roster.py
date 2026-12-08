@@ -1,5 +1,7 @@
 """The roster a user reviews before prepare, and what prepare builds from it."""
 import json
+import threading
+import time
 
 from app import create_app
 from app.api import simulation as simulation_api
@@ -206,3 +208,68 @@ def test_prepare_rejects_an_excluded_set_that_is_not_a_list_of_uuids(tmp_path, m
     saved = json.loads((tmp_path / "sim_api" / "state.json").read_text(encoding="utf-8"))
     assert saved["excluded_entity_uuids"] == [entities[-1].uuid]
     assert saved["status"] == "created"
+
+
+def _prepare_client(tmp_path, monkeypatch, entities):
+    client = _client(tmp_path, monkeypatch, entities)
+    monkeypatch.setattr(simulation_manager_module, "ZepEntityReader", _reader_for(entities))
+    project = type("Project", (), {"simulation_requirement": "r"})()
+    monkeypatch.setattr(simulation_api.ProjectManager, "get_project", lambda _id: project)
+    monkeypatch.setattr(simulation_api.ProjectManager, "get_extracted_text", lambda _id: "d")
+    return client
+
+
+def _wait_for_prepare(client, task_id):
+    for _ in range(200):
+        task = client.post("/api/simulation/prepare/status", json={"task_id": task_id}).json["data"]
+        if task["status"] in ("completed", "failed"):
+            return task
+        time.sleep(0.05)
+    raise AssertionError("prepare did not finish")
+
+
+def test_a_second_prepare_joins_the_running_one_instead_of_generating_again(tmp_path, monkeypatch):
+    entities = [_entity("Laura"), _entity("Marco")]
+    seen = {}
+    _stub_generators(monkeypatch, seen)
+    stubbed = simulation_manager_module.OasisProfileGenerator
+    generating = threading.Event()
+    release = threading.Event()
+    runs = []
+
+    class SlowProfileGenerator(stubbed):
+        def generate_profiles_from_entities(self, entities, **kwargs):
+            runs.append(1)
+            generating.set()
+            assert release.wait(10)
+            return super().generate_profiles_from_entities(entities, **kwargs)
+
+    monkeypatch.setattr(simulation_manager_module, "OasisProfileGenerator", SlowProfileGenerator)
+    client = _prepare_client(tmp_path, monkeypatch, entities)
+
+    first = client.post("/api/simulation/prepare", json={"simulation_id": "sim_api"}).json["data"]
+    try:
+        assert generating.wait(10)
+        second = client.post("/api/simulation/prepare", json={"simulation_id": "sim_api"}).json["data"]
+        resumed = client.post("/api/simulation/prepare/status", json={"simulation_id": "sim_api"}).json["data"]
+    finally:
+        release.set()
+
+    assert second["task_id"] == first["task_id"]
+    assert second["already_running"] is True
+    assert second["already_prepared"] is False
+    assert (resumed["task_id"], resumed["status"]) == (first["task_id"], "processing")
+    assert _wait_for_prepare(client, first["task_id"])["status"] == "completed"
+    assert len(runs) == 1
+
+
+def test_prepare_status_without_a_running_task_does_not_start_one(tmp_path, monkeypatch):
+    entities = [_entity("Laura")]
+    seen = {}
+    _stub_generators(monkeypatch, seen)
+    client = _prepare_client(tmp_path, monkeypatch, entities)
+
+    status = client.post("/api/simulation/prepare/status", json={"simulation_id": "sim_api"}).json["data"]
+
+    assert status["status"] == "not_started"
+    assert seen == {}

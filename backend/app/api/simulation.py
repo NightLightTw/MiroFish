@@ -4,6 +4,7 @@ Step2: Zep实体读取与过滤、OASIS模拟准备与运行（全程自动化�
 """
 
 import os
+import threading
 import traceback
 from contextlib import nullcontext
 from flask import request, jsonify, send_file
@@ -463,6 +464,37 @@ def get_simulation_roster(simulation_id: str):
         }), 500
 
 
+# simulation_id -> task_id of the prepare started last. Preparation calls paid
+# models and writes the persona and config files, so one simulation runs at
+# most one at a time.
+_prepare_tasks = {}
+_prepare_tasks_lock = threading.Lock()
+
+
+def _running_prepare_task(simulation_id: str):
+    """The prepare task still running for this simulation, or None."""
+    from ..models.task import TaskManager, TaskStatus
+
+    task = TaskManager().get_task(_prepare_tasks.get(simulation_id))
+    if task and task.status in (TaskStatus.PENDING, TaskStatus.PROCESSING):
+        return task
+    return None
+
+
+def _running_prepare_response(simulation_id: str, task):
+    return jsonify({
+        "success": True,
+        "data": {
+            "simulation_id": simulation_id,
+            "task_id": task.task_id,
+            "status": "preparing",
+            "message": t('api.prepareStarted'),
+            "already_prepared": False,
+            "already_running": True,
+        }
+    })
+
+
 @simulation_bp.route('/prepare', methods=['POST'])
 def prepare_simulation():
     """
@@ -504,11 +536,9 @@ def prepare_simulation():
             }
         }
     """
-    import threading
-    import os
     from ..models.task import TaskManager, TaskStatus
-    from ..config import Config
-    
+
+    task_id = None
     try:
         data = request.get_json() or {}
         
@@ -528,6 +558,12 @@ def prepare_simulation():
                 "error": t('api.simulationNotFound', id=simulation_id)
             }), 404
         
+        # Checked before the files: a running prepare may sit next to the
+        # complete files of an earlier one.
+        running = _running_prepare_task(simulation_id)
+        if running:
+            return _running_prepare_response(simulation_id, running)
+
         # 检查是否强制重新生成
         force_regenerate = data.get('force_regenerate', False)
         logger.info(f"开始处理 /prepare 请求: simulation_id={simulation_id}, force_regenerate={force_regenerate}")
@@ -609,13 +645,19 @@ def prepare_simulation():
         
         # 创建异步任务
         task_manager = TaskManager()
-        task_id = task_manager.create_task(
-            task_type="simulation_prepare",
-            metadata={
-                "simulation_id": simulation_id,
-                "project_id": state.project_id
-            }
-        )
+        with _prepare_tasks_lock:
+            running = _running_prepare_task(simulation_id)
+            if running is None:
+                task_id = task_manager.create_task(
+                    task_type="simulation_prepare",
+                    metadata={
+                        "simulation_id": simulation_id,
+                        "project_id": state.project_id
+                    }
+                )
+                _prepare_tasks[simulation_id] = task_id
+        if running:
+            return _running_prepare_response(simulation_id, running)
         
         # 更新模拟状态（包含预先获取的实体数量）
         state.status = SimulationStatus.PREPARING
@@ -753,13 +795,15 @@ def prepare_simulation():
             }
         })
         
-    except ValueError as e:
-        return jsonify({
-            "success": False,
-            "error": str(e)
-        }), 404
-        
     except Exception as e:
+        if task_id:
+            # The thread never started; a pending task would block every retry.
+            TaskManager().fail_task(task_id, str(e))
+        if isinstance(e, ValueError):
+            return jsonify({
+                "success": False,
+                "error": str(e)
+            }), 404
         logger.error(f"启动准备任务失败: {str(e)}")
         return jsonify({
             "success": False,
@@ -804,6 +848,13 @@ def get_prepare_status():
         task_id = data.get('task_id')
         simulation_id = data.get('simulation_id')
         
+        # A page that reopens has no task_id; hand it the running task.
+        running = _running_prepare_task(simulation_id) if simulation_id else None
+        if running:
+            task_dict = running.to_dict()
+            task_dict["already_prepared"] = False
+            return jsonify({"success": True, "data": task_dict})
+
         # 如果提供了simulation_id，先检查是否已准备完成
         if simulation_id:
             is_prepared, prepare_info = _check_simulation_prepared(simulation_id)

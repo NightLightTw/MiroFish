@@ -144,6 +144,7 @@
     "rosterStart": "开始生成 {count} 个 Agent 人设",
     "rosterLoading": "正在读取候选角色…",
     "rosterLoadFailed": "读取候选角色失败：{error}",
+    "statusLoadFailed": "读取模拟状态失败：{error}",
     "rosterRetry": "重试",
     "unknownProfession": "未知职业",
     "noBio": "暂无简介",
