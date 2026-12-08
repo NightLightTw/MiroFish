@@ -198,7 +198,7 @@ def uses_plan(config: Dict[str, Any]) -> bool:
 
 
 class UsageTracker:
-    """Samples plan usage into one run's cost log: at start, every few minutes, and at the end."""
+    """Samples plan usage into one run's cost log: at start, every few minutes, and when the rounds finish."""
 
     def __init__(self, simulation_dir: str, warn: Callable[[str], None], interval_s: float = SAMPLE_INTERVAL_S):
         self._ctx = CostContext(
