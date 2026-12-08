@@ -261,10 +261,16 @@ class GraphBuilderService:
         return graph_id
 
     @staticmethod
-    def build_operation_id(graph_id: str, chunks: List[str]) -> str:
+    def build_operation_id(
+        graph_id: str,
+        chunks: List[str],
+        section_key: str = "",
+    ) -> str:
+        """Identify one batch. ``section_key`` separates a seed's sections."""
         payload_hash = hashlib.sha256("\0".join(chunks).encode("utf-8")).hexdigest()
+        suffix = f":{section_key}" if section_key else ""
         return hashlib.sha256(
-            f"{graph_id}:{payload_hash}".encode("utf-8")
+            f"{graph_id}:{payload_hash}{suffix}".encode("utf-8")
         ).hexdigest()
 
     def _find_batch_by_operation_id(
@@ -411,6 +417,8 @@ class GraphBuilderService:
         batch_size: int = 350,
         progress_callback: Optional[Callable] = None,
         batch_created_callback: Optional[Callable[[str | None, str], None]] = None,
+        created_at: Optional[str] = None,
+        operation_id: Optional[str] = None,
     ) -> BatchSubmission:
         """Submit document chunks through Zep's current Batch API.
 
@@ -418,6 +426,9 @@ class GraphBuilderService:
         documented as idempotent, and an ambiguous replay can duplicate graph
         episodes. The returned batch identity allows callers to persist and
         reconcile the operation instead.
+
+        ``created_at`` is the story time of these chunks. Zep uses it as the
+        reference time of every episode in the batch.
         """
 
         if not graph_id:
@@ -425,7 +436,7 @@ class GraphBuilderService:
         self.validate_batch_chunks(chunks, batch_size=batch_size)
 
         total_chunks = len(chunks)
-        operation_id = self.build_operation_id(graph_id, chunks)
+        operation_id = operation_id or self.build_operation_id(graph_id, chunks)
         if batch_created_callback:
             # Journal the deterministic operation before the server-generated
             # batch ID POST. This leaves enough identity for later diagnosis
@@ -481,6 +492,9 @@ class GraphBuilderService:
                             chunk.encode("utf-8")
                         ).hexdigest(),
                     },
+                    # An explicit None is serialized as null, so the field is
+                    # left out when the seed carries no story time.
+                    **({"created_at": created_at} if created_at else {}),
                 )
                 for offset, chunk in enumerate(batch_chunks)
             ]

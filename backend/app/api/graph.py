@@ -5,6 +5,7 @@
 
 import os
 import re
+import time
 import traceback
 import threading
 from contextlib import ExitStack, nullcontext
@@ -670,32 +671,42 @@ def _build_graph_impl():
                     message=t('progress.textChunking'),
                     progress=5
                 )
-                chunks = TextProcessor.split_text(
-                    text, 
-                    chunk_size=chunk_size, 
+                sections = TextProcessor.split_sections(
+                    text,
+                    chunk_size=chunk_size,
                     overlap=chunk_overlap
                 )
+                chunks = [chunk for section in sections for chunk in section.chunks]
                 builder.validate_batch_chunks(chunks, batch_size=350)
                 total_chunks = len(chunks)
-                
+                total_sections = len(sections)
+                # A seed with story markers is sent one section per Zep batch,
+                # each batch after the previous one finished, so Zep reads the
+                # story in document order.
+                marked = any(section.episode_id for section in sections)
+
+                def section_operation_id(index):
+                    section = sections[index]
+                    key = (
+                        f"{index}:{section.episode_id}:{section.reference_time}"
+                        if marked else ""
+                    )
+                    return builder.build_operation_id(graph_id, section.chunks, key)
+
+                resume_index = None
                 if resume_existing_batch:
                     graph_id = project.graph_id
-                    operation_id = builder.build_operation_id(graph_id, chunks)
-                    if operation_id != project.zep_batch_operation_id:
+                    resume_index = next(
+                        (
+                            index for index in range(total_sections)
+                            if section_operation_id(index) == project.zep_batch_operation_id
+                        ),
+                        None,
+                    )
+                    if resume_index is None:
                         raise RuntimeError(
                             "Persisted Zep batch does not match the current graph input"
                         )
-                    submission = BatchSubmission(
-                        batch_id=project.zep_batch_id,
-                        operation_id=operation_id,
-                        episode_uuids=[],
-                        item_count=total_chunks,
-                    )
-                    task_manager.update_task(
-                        task_id,
-                        message=t('progress.waitingZepProcess'),
-                        progress=55,
-                    )
                 else:
                     # 创建图谱
                     task_manager.update_task(
@@ -721,51 +732,58 @@ def _build_graph_impl():
                     )
                     builder.set_ontology(graph_id, ontology)
 
-                    # 添加文本（progress_callback 签名是 (msg, progress_ratio)）
-                    def add_progress_callback(msg, progress_ratio):
-                        progress = 15 + int(progress_ratio * 40)  # 15% - 55%
-                        task_manager.update_task(
-                            task_id,
-                            message=msg,
-                            progress=progress
-                        )
-
                     task_manager.update_task(
                         task_id,
                         message=t('progress.addingChunks', count=total_chunks),
                         progress=15
                     )
 
-                    def remember_batch(batch_id, operation_id):
-                        project.zep_batch_id = batch_id
-                        project.zep_batch_operation_id = operation_id
-                        ProjectManager.save_project(project)
+                def remember_batch(batch_id, operation_id):
+                    project.zep_batch_id = batch_id
+                    project.zep_batch_operation_id = operation_id
+                    ProjectManager.save_project(project)
 
-                    submission = builder.add_text_batches(
-                        graph_id,
-                        chunks,
-                        batch_size=350,
-                        progress_callback=add_progress_callback,
-                        batch_created_callback=remember_batch,
+                deadline = time.time() + Config.ZEP_INGESTION_MAX_WAIT_SECONDS
+                for index in range(resume_index or 0, total_sections):
+                    section = sections[index]
+                    label = (
+                        f"[{index + 1}/{total_sections} {section.episode_id or '-'}] "
+                        if marked else ""
                     )
-                
-                # 等待Zep处理完成（查询每个episode的processed状态）
-                task_manager.update_task(
-                    task_id,
-                    message=t('progress.waitingZepProcess'),
-                    progress=55
-                )
-                
-                def wait_progress_callback(msg, progress_ratio):
-                    progress = 55 + int(progress_ratio * 35)  # 55% - 90%
-                    task_manager.update_task(
-                        task_id,
-                        message=msg,
-                        progress=progress
+
+                    def section_progress(msg, ratio, index=index, label=label):
+                        # 15% - 90% across all sections
+                        task_manager.update_task(
+                            task_id,
+                            message=label + msg,
+                            progress=15 + int((index + ratio) / total_sections * 75),
+                        )
+
+                    if index == resume_index:
+                        submission = BatchSubmission(
+                            batch_id=project.zep_batch_id,
+                            operation_id=project.zep_batch_operation_id,
+                            episode_uuids=[],
+                            item_count=len(section.chunks),
+                        )
+                    else:
+                        submission = builder.add_text_batches(
+                            graph_id,
+                            section.chunks,
+                            batch_size=350,
+                            progress_callback=lambda msg, _ratio: section_progress(msg, 0),
+                            batch_created_callback=remember_batch,
+                            created_at=section.reference_time,
+                            operation_id=section_operation_id(index),
+                        )
+
+                    section_progress(t('progress.waitingZepProcess'), 0)
+                    builder._wait_for_batch(
+                        submission,
+                        section_progress,
+                        timeout=max(deadline - time.time(), 1),
                     )
-                
-                builder._wait_for_batch(submission, wait_progress_callback)
-                
+
                 # 获取图谱数据
                 task_manager.update_task(
                     task_id,
