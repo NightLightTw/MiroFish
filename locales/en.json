@@ -702,6 +702,16 @@
     "duration": "Duration",
     "total": "Total",
     "incompleteHint": "* Some calls used a model with no known price, so the cost is a lower bound.",
+    "plan": {
+      "title": "ChatGPT plan usage",
+      "fiveHour": "5-hour limit: {pct}% used (resets {reset})",
+      "weekly": "Weekly limit: {pct}% used (resets {reset})",
+      "runUsed": "This run used +{five}% (5h) / +{weekly}% (weekly)",
+      "limitReached": "The plan limit is reached. Calls fail until a window resets.",
+      "accountMismatch": "Codex CLI is signed in to a different ChatGPT account than MiroFish, so these numbers are not this plan's usage.",
+      "unavailable": "Current usage unavailable: {reason}",
+      "sharedHint": "Usage is plan-wide and includes anything else the account did in Codex or ChatGPT meanwhile."
+    },
     "phases": {
       "ontology": "Ontology",
       "graph_build": "Graph build",

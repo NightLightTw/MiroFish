@@ -9,6 +9,21 @@
       <button class="cost-refresh" @click.stop="load" :disabled="loading" :title="$t('cost.refresh')">↻</button>
     </div>
     <div v-if="expanded" class="cost-body">
+      <div v-if="plan && (plan.current || plan.runs.length)" class="cost-plan">
+        <div class="cost-plan-title">{{ $t('cost.plan.title') }}</div>
+        <template v-if="plan.current">
+          <div>{{ $t('cost.plan.fiveHour', { pct: plan.current.five_hour_pct, reset: formatReset(plan.current.five_hour_resets_at) }) }}</div>
+          <div>{{ $t('cost.plan.weekly', { pct: plan.current.weekly_pct, reset: formatReset(plan.current.weekly_resets_at) }) }}</div>
+          <div v-if="plan.current.limit_reached" class="cost-plan-warn">{{ $t('cost.plan.limitReached') }}</div>
+          <div v-if="plan.same_account === false" class="cost-plan-warn">{{ $t('cost.plan.accountMismatch') }}</div>
+        </template>
+        <div v-else>{{ $t('cost.plan.unavailable', { reason: plan.reason }) }}</div>
+        <div v-for="run in plan.runs" :key="run.simulation_id">
+          <span class="cost-sim">{{ run.simulation_id }}</span>
+          {{ $t('cost.plan.runUsed', { five: run.five_hour_delta ?? '?', weekly: run.weekly_delta ?? '?' }) }}
+        </div>
+        <div v-if="plan.runs.length" class="cost-note">{{ $t('cost.plan.sharedHint') }}</div>
+      </div>
       <div v-if="error" class="cost-empty">{{ error }}</div>
       <div v-else-if="!cost || !cost.phases.length" class="cost-empty">{{ $t('cost.empty') }}</div>
       <table v-else class="cost-table">
@@ -47,11 +62,12 @@
 
 <script setup>
 import { ref, watch } from 'vue'
-import { getProjectCost } from '../api/cost'
+import { getProjectCost, getProjectPlanUsage } from '../api/cost'
 
 const props = defineProps({ projectId: String })
 
 const cost = ref(null)
+const plan = ref(null)
 const error = ref('')
 const loading = ref(false)
 const expanded = ref(localStorage.getItem('costPanelExpanded') === '1')
@@ -65,6 +81,8 @@ const load = async () => {
   // 新建项目时 id 还是 'new'，等拿到真实 id 再查
   if (!/^proj_/.test(props.projectId || '')) return
   loading.value = true
+  // 另外請求：讀取方案用量要問 Codex CLI，可能要幾秒，不擋住花費表
+  getProjectPlanUsage(props.projectId).then((res) => { plan.value = res.data }).catch(() => { plan.value = null })
   try {
     const res = await getProjectCost(props.projectId)
     cost.value = res.data
@@ -85,6 +103,10 @@ const formatDuration = (s) => {
   const total = Math.round(s)
   return total < 60 ? `${total}s` : `${Math.floor(total / 60)}m ${total % 60}s`
 }
+
+const formatReset = (epoch) => epoch
+  ? new Date(epoch * 1000).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  : '?'
 
 watch(() => props.projectId, load, { immediate: true })
 </script>
@@ -170,6 +192,21 @@ watch(() => props.projectId, load, { immediate: true })
   display: block;
   color: #999;
   font-size: 0.7rem;
+}
+
+.cost-plan {
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #E0E0E0;
+  line-height: 1.7;
+}
+
+.cost-plan-title {
+  font-weight: 600;
+}
+
+.cost-plan-warn {
+  color: #C0392B;
 }
 
 .cost-empty,

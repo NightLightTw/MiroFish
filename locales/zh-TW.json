@@ -702,6 +702,16 @@
     "duration": "耗時",
     "total": "合計",
     "incompleteHint": "* 部分呼叫的模型沒有價格資料，花費為下限值。",
+    "plan": {
+      "title": "ChatGPT 方案用量",
+      "fiveHour": "5 小時額度：已用 {pct}%（{reset} 重置）",
+      "weekly": "每週額度：已用 {pct}%（{reset} 重置）",
+      "runUsed": "本次執行用了 +{five}%（5 小時）/ +{weekly}%（每週）",
+      "limitReached": "已達方案上限，額度重置前的呼叫都會失敗。",
+      "accountMismatch": "Codex CLI 與 MiroFish 登入的 ChatGPT 帳號不同，以上數字不是這個方案的用量。",
+      "unavailable": "無法讀取目前用量：{reason}",
+      "sharedHint": "用量是整個方案共用的，包含同一時間在 Codex 或 ChatGPT 的其他使用。"
+    },
     "phases": {
       "ontology": "本體生成",
       "graph_build": "圖譜建構",
