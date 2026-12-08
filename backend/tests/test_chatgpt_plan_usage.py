@@ -107,14 +107,28 @@ def test_read_usage_is_cached_until_max_age(codex):
     assert FakeCodex.spawned == 2
 
 
-def test_read_usage_without_codex_cli_gives_a_reason(codex, monkeypatch):
+def test_read_usage_without_codex_cli_gives_a_reason(codex, monkeypatch, tmp_path):
     codex()
     monkeypatch.setattr(usage.shutil, "which", lambda name: None)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
 
     snapshot, reason, _ = usage.read_usage()
 
     assert snapshot is None and "Codex CLI not found" in reason
     assert FakeCodex.spawned == 0
+
+
+def test_read_usage_finds_codex_in_npm_folder_when_not_on_path(codex, monkeypatch, tmp_path):
+    codex(*ok_replies())
+    monkeypatch.setattr(usage.shutil, "which", lambda name: None)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    (tmp_path / "npm").mkdir()
+    (tmp_path / "npm" / "codex.cmd").write_text("")
+
+    snapshot, reason, _ = usage.read_usage()
+
+    assert snapshot is not None and reason is None
+    assert FakeCodex.spawned == 1
 
 
 def test_read_usage_reports_codex_errors_and_early_exit(codex):
@@ -201,6 +215,7 @@ def test_tracker_records_snapshots_that_aggregate_ignores_and_warns_once(codex, 
 def test_tracker_never_raises_and_says_why_usage_is_not_tracked(codex, monkeypatch, tmp_path):
     codex()
     monkeypatch.setattr(usage.shutil, "which", lambda name: None)
+    monkeypatch.setenv("APPDATA", str(tmp_path))
     warnings = []
 
     usage.UsageTracker(str(tmp_path / SID), warnings.append).record("start")

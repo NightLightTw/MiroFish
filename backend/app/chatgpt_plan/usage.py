@@ -138,6 +138,19 @@ def _same_account(account: Dict[str, Any]) -> Optional[bool]:
     return codex_email == plan_email
 
 
+def _find_codex() -> Optional[str]:
+    """Codex on PATH, else npm's global folder, which a backend started from some shells does not inherit."""
+    exe = shutil.which("codex")
+    if exe:
+        return exe
+    npm_dir = os.path.join(os.environ.get("APPDATA") or "", "npm")
+    for name in ("codex.cmd", "codex.exe"):
+        path = os.path.join(npm_dir, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def read_usage(max_age: float = CACHE_S) -> Tuple[Optional[Snapshot], Optional[str], Optional[bool]]:
     """(snapshot, reason, same_account). The snapshot is None, with a reason, when Codex cannot say.
 
@@ -147,7 +160,7 @@ def read_usage(max_age: float = CACHE_S) -> Tuple[Optional[Snapshot], Optional[s
     with _cache_lock:
         if _cached and time.monotonic() - _cached[0] < max_age:
             return _cached[1:]
-        exe = shutil.which("codex")
+        exe = _find_codex()
         if not exe:
             result: Tuple[Optional[Snapshot], Optional[str], Optional[bool]] = (None, INSTALL_HINT, None)
         else:
