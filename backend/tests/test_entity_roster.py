@@ -1,0 +1,208 @@
+"""The roster a user reviews before prepare, and what prepare builds from it."""
+import json
+
+from app import create_app
+from app.api import simulation as simulation_api
+from app.config import Config
+from app.services import oasis_profile_generator as generator_module
+from app.services import simulation_manager as simulation_manager_module
+from app.services.entity_roster import build_roster, likely_duplicates
+from app.services.simulation_manager import SimulationManager, SimulationState
+from app.services.zep_entity_reader import EntityNode, FilteredEntities
+
+
+def _entity(name, label="Person"):
+    return EntityNode(
+        uuid=f"uuid::{label}::{name}",
+        name=name,
+        labels=["Entity", label],
+        summary=f"Summary of {name}",
+        attributes={},
+    )
+
+
+def _reader_for(entities):
+    class Reader:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def filter_defined_entities(self, **kwargs):
+            return FilteredEntities(
+                entities=list(entities),
+                entity_types={"Person"},
+                total_count=len(entities),
+                filtered_count=len(entities),
+            )
+
+    return Reader
+
+
+def _flagged(entities):
+    names = {entity.uuid: entity.name for entity in entities}
+    return {names[uuid]: sorted(others) for uuid, others in likely_duplicates(entities).items()}
+
+
+def test_a_short_name_is_flagged_against_the_full_name():
+    entities = [
+        _entity("Laura"),
+        _entity("Laura Djalo"),
+        _entity("Hatice"),
+        _entity("Hatice Sultan"),
+        _entity("hatice."),
+        _entity("Marco"),
+    ]
+
+    assert _flagged(entities) == {
+        "Laura": ["Laura Djalo"],
+        "Laura Djalo": ["Laura"],
+        "Hatice": ["Hatice Sultan", "hatice."],
+        "Hatice Sultan": ["Hatice", "hatice."],
+        "hatice.": ["Hatice", "Hatice Sultan"],
+    }
+
+
+def test_near_identical_spellings_and_cjk_containment_are_flagged():
+    assert _flagged([_entity("Katherine Hale"), _entity("Katharine Hale")]) == {
+        "Katherine Hale": ["Katharine Hale"],
+        "Katharine Hale": ["Katherine Hale"],
+    }
+    assert _flagged([_entity("蘿拉"), _entity("蘿拉賈洛")]) == {
+        "蘿拉": ["蘿拉賈洛"],
+        "蘿拉賈洛": ["蘿拉"],
+    }
+
+
+def test_different_people_and_different_types_are_not_flagged():
+    entities = [
+        _entity("Laura"),
+        _entity("Laura", label="Organization"),
+        _entity("Lauren"),
+        _entity("Al"),
+        _entity("Alan Reyes"),
+        _entity("王"),
+        _entity("王小明"),
+    ]
+
+    assert _flagged(entities) == {}
+
+
+def test_roster_rows_keep_graph_order_and_mark_unticked_entities():
+    entities = [_entity("Laura"), _entity("Laura Djalo"), _entity("Marco")]
+
+    rows = build_roster(entities, [entities[1].uuid])
+
+    assert [row["name"] for row in rows] == ["Laura", "Laura Djalo", "Marco"]
+    assert [row["excluded"] for row in rows] == [False, True, False]
+    assert rows[0] == {
+        "uuid": entities[0].uuid,
+        "name": "Laura",
+        "type": "Person",
+        "summary": "Summary of Laura",
+        "duplicate_of": ["Laura Djalo"],
+        "excluded": False,
+    }
+
+
+def _stub_generators(monkeypatch, seen):
+    class ProfileGenerator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def generate_profiles_from_entities(self, entities, **kwargs):
+            seen["profiles"] = [entity.name for entity in entities]
+            return [
+                generator_module.OasisAgentProfile(
+                    user_id=idx, user_name=f"user_{idx}", name=entity.name, bio="", persona="",
+                )
+                for idx, entity in enumerate(entities)
+            ]
+
+        def save_profiles(self, **kwargs):
+            pass
+
+    class Parameters:
+        generation_reasoning = ""
+
+        def to_json(self):
+            return "{}"
+
+    class ConfigGenerator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def generate_config(self, entities, **kwargs):
+            seen["configs"] = [entity.name for entity in entities]
+            return Parameters()
+
+    monkeypatch.setattr(simulation_manager_module, "OasisProfileGenerator", ProfileGenerator)
+    monkeypatch.setattr(simulation_manager_module, "SimulationConfigGenerator", ConfigGenerator)
+
+
+def test_prepare_builds_only_ticked_entities_and_a_reprepare_keeps_the_choice(tmp_path, monkeypatch):
+    entities = [_entity("Laura"), _entity("Laura Djalo"), _entity("None"), _entity("Marco")]
+    seen = {}
+    _stub_generators(monkeypatch, seen)
+    monkeypatch.setattr(simulation_manager_module, "ZepEntityReader", _reader_for(entities))
+    monkeypatch.setattr(SimulationManager, "SIMULATION_DATA_DIR", str(tmp_path))
+    SimulationManager()._save_simulation_state(SimulationState(
+        simulation_id="sim_roster", project_id="project", graph_id="graph",
+        excluded_entity_uuids=[entities[0].uuid],
+    ))
+
+    for _ in range(2):
+        seen.clear()
+        state = SimulationManager().prepare_simulation(
+            simulation_id="sim_roster", simulation_requirement="r", document_text="d",
+        )
+        assert seen["profiles"] == seen["configs"] == ["Laura Djalo", "Marco"]
+        assert state.entities_count == state.profiles_count == 2
+
+    saved = json.loads((tmp_path / "sim_roster" / "state.json").read_text(encoding="utf-8"))
+    assert saved["excluded_entity_uuids"] == [entities[0].uuid]
+
+
+def _client(tmp_path, monkeypatch, entities):
+    monkeypatch.setattr(SimulationManager, "SIMULATION_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(Config, "OASIS_SIMULATION_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(simulation_api, "ZepEntityReader", _reader_for(entities))
+    SimulationManager()._save_simulation_state(SimulationState(
+        simulation_id="sim_api", project_id="project", graph_id="graph",
+        excluded_entity_uuids=[entities[-1].uuid],
+    ))
+    app = create_app()
+    app.config.update(TESTING=True)
+    return app.test_client()
+
+
+def test_roster_endpoint_lists_candidates_flags_and_earlier_choices(tmp_path, monkeypatch):
+    entities = [_entity("Laura"), _entity("None"), _entity("Laura Djalo"), _entity("Marco")]
+    client = _client(tmp_path, monkeypatch, entities)
+
+    response = client.get("/api/simulation/sim_api/roster?entity_types=Person")
+
+    assert response.status_code == 200
+    data = response.json["data"]
+    assert [(row["name"], row["duplicate_of"], row["excluded"]) for row in data["entities"]] == [
+        ("Laura", ["Laura Djalo"], False),
+        ("Laura Djalo", ["Laura"], False),
+        ("Marco", [], True),
+    ]
+    assert data["skipped"] == [{"name": "None", "reason": "placeholder"}]
+    assert client.get("/api/simulation/sim_missing_roster/roster").status_code == 404
+
+
+def test_prepare_rejects_an_excluded_set_that_is_not_a_list_of_uuids(tmp_path, monkeypatch):
+    entities = [_entity("Laura")]
+    client = _client(tmp_path, monkeypatch, entities)
+    project = type("Project", (), {"simulation_requirement": "r"})()
+    monkeypatch.setattr(simulation_api.ProjectManager, "get_project", lambda _id: project)
+    monkeypatch.setattr(simulation_api.ProjectManager, "get_extracted_text", lambda _id: "d")
+
+    response = client.post("/api/simulation/prepare", json={
+        "simulation_id": "sim_api", "excluded_entity_uuids": "uuid::Person::Laura",
+    })
+
+    assert response.status_code == 400
+    saved = json.loads((tmp_path / "sim_api" / "state.json").read_text(encoding="utf-8"))
+    assert saved["excluded_entity_uuids"] == [entities[-1].uuid]
+    assert saved["status"] == "created"

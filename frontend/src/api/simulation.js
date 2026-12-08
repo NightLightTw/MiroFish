@@ -33,6 +33,16 @@ export const getSimulation = (simulationId) => {
 }
 
 /**
+ * Entities prepare would turn into agents, with likely duplicates flagged
+ * @param {string} simulationId
+ * @param {string[]} [entityTypes]
+ */
+export const getSimulationRoster = (simulationId, entityTypes = []) => {
+  const params = entityTypes.length ? { entity_types: entityTypes.join(',') } : {}
+  return service.get(`/api/simulation/${simulationId}/roster`, { params })
+}
+
+/**
  * 获取模拟的 Agent Profiles
  * @param {string} simulationId
  * @param {string} [platform] - 'reddit' | 'twitter'（省略时由后端根据模拟配置自动选择）

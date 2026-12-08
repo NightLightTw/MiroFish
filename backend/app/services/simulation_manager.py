@@ -15,7 +15,12 @@ from enum import Enum
 from ..config import Config
 from ..utils.logger import get_logger
 from .zep_entity_reader import ZepEntityReader, FilteredEntities
-from .oasis_profile_generator import OasisProfileGenerator, OasisAgentProfile
+from .oasis_profile_generator import (
+    OasisProfileGenerator,
+    OasisAgentProfile,
+    partition_persona_entities,
+)
+from .entity_roster import drop_excluded
 from .simulation_config_generator import SimulationConfigGenerator, SimulationParameters
 from ..utils.locale import t
 
@@ -59,7 +64,10 @@ class SimulationState:
     entities_count: int = 0
     profiles_count: int = 0
     entity_types: List[str] = field(default_factory=list)
-    
+    # Graph entities the user unticked in the roster picker. Kept with the
+    # simulation so a re-prepare builds the same roster.
+    excluded_entity_uuids: List[str] = field(default_factory=list)
+
     # 配置生成信息
     profiles_generated: bool = False
     config_generated: bool = False
@@ -89,6 +97,7 @@ class SimulationState:
             "entities_count": self.entities_count,
             "profiles_count": self.profiles_count,
             "entity_types": self.entity_types,
+            "excluded_entity_uuids": self.excluded_entity_uuids,
             "profiles_generated": self.profiles_generated,
             "config_generated": self.config_generated,
             "config_reasoning": self.config_reasoning,
@@ -191,6 +200,7 @@ class SimulationManager:
             entities_count=data.get("entities_count", 0),
             profiles_count=data.get("profiles_count", 0),
             entity_types=data.get("entity_types", []),
+            excluded_entity_uuids=data.get("excluded_entity_uuids", []),
             profiles_generated=data.get("profiles_generated", False),
             config_generated=data.get("config_generated", False),
             config_reasoning=data.get("config_reasoning", ""),
@@ -302,25 +312,46 @@ class SimulationManager:
                 enrich_with_edges=True
             )
             
-            state.entities_count = filtered.filtered_count
+            # 只过滤一次：人设和Agent活动配置必须拿到同一份实体列表，
+            # 否则 profile 的 user_id 与 agent_config 的 agent_id 会错位
+            usable_entities, skipped_entities = partition_persona_entities(filtered.entities)
+            for skipped_entity, reason in skipped_entities:
+                logger.warning(t(
+                    'progress.personaEntitySkipped',
+                    name=skipped_entity.name,
+                    reason=reason
+                ))
+            usable_entities = drop_excluded(usable_entities, state.excluded_entity_uuids)
+
+            # entities_count 对外即"预期Agent总数"（expected_entities_count），
+            # 因此记录实际可用的实体数，被剔除的部分通过上面的日志体现
+            state.entities_count = len(usable_entities)
             state.entity_types = list(filtered.entity_types)
             
             if progress_callback:
                 progress_callback(
                     "reading", 100,
-                    t('progress.readingComplete', count=filtered.filtered_count),
-                    current=filtered.filtered_count,
-                    total=filtered.filtered_count
+                    t('progress.readingComplete', count=len(usable_entities)),
+                    current=len(usable_entities),
+                    total=len(usable_entities)
                 )
             
-            if filtered.filtered_count == 0:
+            if not usable_entities:
                 state.status = SimulationStatus.FAILED
-                state.error = "没有找到符合条件的实体，请检查图谱是否正确构建"
+                if skipped_entities:
+                    # 图谱本身是好的，是人设过滤器把实体全剔掉了——
+                    # 不能再提示"检查图谱是否正确构建"，那会指向错误的层
+                    state.error = t(
+                        'progress.allPersonaEntitiesSkipped',
+                        count=len(skipped_entities)
+                    )
+                else:
+                    state.error = "没有找到符合条件的实体，请检查图谱是否正确构建"
                 self._save_simulation_state(state)
                 raise ValueError(state.error)
             
             # ========== 阶段2: 生成Agent Profile ==========
-            total_entities = len(filtered.entities)
+            total_entities = len(usable_entities)
             
             if progress_callback:
                 progress_callback(
@@ -355,7 +386,7 @@ class SimulationManager:
                 realtime_platform = "twitter"
             
             profiles = generator.generate_profiles_from_entities(
-                entities=filtered.entities,
+                entities=usable_entities,
                 use_llm=use_llm_for_profiles,
                 progress_callback=profile_progress,
                 graph_id=state.graph_id,  # 传入graph_id用于Zep检索
@@ -364,6 +395,17 @@ class SimulationManager:
                 output_platform=realtime_platform  # 输出格式
             )
             
+            # 人设身份是按位置绑定的：profile 的 user_id 是上面这份列表的下标，
+            # 而 agent_config 的 agent_id 也会按同一份列表重新编号。
+            # 如果生成器又少还给我们几个人设，两边编号就会错位，且运行期无声无息
+            # （活动配置和初始帖子的 poster_agent_id 都会绑到错的人设上）。
+            # 这里用一次 len 比较把这条不变式变成硬检查，而不是只靠约定。
+            if len(profiles) != total_entities:
+                raise ValueError(
+                    f"人设数量与实体数量不一致: profiles={len(profiles)}, "
+                    f"entities={total_entities}；user_id 与 agent_id 会错位，已中止"
+                )
+
             state.profiles_count = len(profiles)
             state.profiles_generated = len(profiles) > 0
             self._save_simulation_state(state)
@@ -426,7 +468,7 @@ class SimulationManager:
                 graph_id=state.graph_id,
                 simulation_requirement=simulation_requirement,
                 document_text=document_text,
-                entities=filtered.entities,
+                entities=usable_entities,
                 enable_twitter=state.enable_twitter,
                 enable_reddit=state.enable_reddit
             )
@@ -496,6 +538,9 @@ class SimulationManager:
                     if project_id is None or state.project_id == project_id:
                         simulations.append(state)
         
+        # History applies its limit to this list. Directory iteration order can
+        # change after a redeploy, so select recent simulations deterministically.
+        simulations.sort(key=lambda state: (state.created_at, state.simulation_id), reverse=True)
         return simulations
     
     def get_profiles(self, simulation_id: str, platform: str = None) -> List[Dict[str, Any]]:
