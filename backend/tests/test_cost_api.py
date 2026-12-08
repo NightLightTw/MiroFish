@@ -63,3 +63,31 @@ def test_cost_api_rejects_path_traversal_ids(tmp_path, monkeypatch):
 def test_cost_api_unknown_project_is_404(tmp_path, monkeypatch):
     client = _client(tmp_path, monkeypatch)
     assert client.get("/api/cost/project/proj_0123456789ab").status_code == 404
+
+
+def test_plan_usage_api_returns_current_snapshot_and_run_deltas(tmp_path, monkeypatch):
+    from app.api import cost as cost_api
+
+    client = _client(tmp_path, monkeypatch)
+    pid = ProjectManager.create_project("p").project_id
+    sid = "sim_0123456789ab"
+    sim_dir = tmp_path / "sims" / sid
+    sim_dir.mkdir(parents=True)
+    (sim_dir / "state.json").write_text(json.dumps({"project_id": pid}), encoding="utf-8")
+    sample = {"kind": "plan_usage", "phase": "simulation", "simulation_id": sid,
+              "five_hour_resets_at": 1000, "weekly_resets_at": 9000}
+    _write_jsonl(
+        sim_dir / "cost_log.jsonl",
+        [{**sample, "stage": "start", "five_hour_pct": 17, "weekly_pct": 41},
+         {**sample, "stage": "end", "five_hour_pct": 27, "weekly_pct": 43}],
+    )
+    current = {"five_hour_pct": 27, "weekly_pct": 43}
+    monkeypatch.setattr(cost_api, "read_usage", lambda: (current, None, True))
+
+    data = client.get(f"/api/cost/project/{pid}/plan-usage").json["data"]
+
+    assert data["current"] == current and data["same_account"] is True
+    [run] = data["runs"]
+    assert (run["simulation_id"], run["five_hour_delta"], run["weekly_delta"]) == (sid, 10, 2)
+    assert client.get(f"/api/cost/project/{pid}").json["data"]["totals"]["calls"] == 0
+    assert client.get("/api/cost/project/proj_x/plan-usage").status_code == 400
