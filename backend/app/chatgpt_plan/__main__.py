@@ -1,14 +1,39 @@
-"""CLI: python -m app.chatgpt_plan {login,status,logout,serve}"""
+"""CLI: python -m app.chatgpt_plan {login,status,logout,serve,usage}"""
 
 from __future__ import annotations
 
 import argparse
 import sys
 import time
+from datetime import datetime
 
 from .auth import CALLBACK_PORT, PLAN_SCOPE, AuthError, PlanAuth, login
 from .server import DEFAULT_PORT, create_app
 from .translate import USAGE_URL
+
+
+def _resets(epoch) -> str:
+    return datetime.fromtimestamp(epoch).strftime("%Y-%m-%d %H:%M") if epoch else "unknown"
+
+
+def print_usage() -> int:
+    from .usage import read_usage  # here, not at the top: the shim commands do not need Codex
+
+    snapshot, reason, same_account = read_usage(max_age=0)
+    if snapshot is None:
+        print(f"Plan usage unavailable: {reason}", file=sys.stderr)
+        return 1
+    print(f"ChatGPT plan: {snapshot['plan_type'] or 'unknown'} (read through Codex CLI)")
+    print(f"5-hour limit: {snapshot['five_hour_pct']}% used, resets {_resets(snapshot['five_hour_resets_at'])}")
+    print(f"Weekly limit: {snapshot['weekly_pct']}% used, resets {_resets(snapshot['weekly_resets_at'])}")
+    if snapshot["limit_reached"]:
+        print("The plan limit is reached: calls fail until a window resets.")
+    if same_account is False:
+        print("Warning: Codex CLI is signed in to a different ChatGPT account than `chatgpt_plan login`,")
+        print("so these numbers are not this app's plan. Sign both in to the same account.")
+    elif same_account is None:
+        print("Could not confirm Codex CLI and `chatgpt_plan login` use the same ChatGPT account.")
+    return 0
 
 
 def main() -> int:
@@ -25,7 +50,11 @@ def main() -> int:
     commands.add_parser("logout", help="revoke the session and clear local tokens")
     serve_cmd = commands.add_parser("serve", help="run the local OpenAI-compatible shim")
     serve_cmd.add_argument("--port", type=int, default=DEFAULT_PORT)
+    commands.add_parser("usage", help="show how much of the plan's 5-hour and weekly limits is used")
     args = parser.parse_args()
+
+    if args.command == "usage":
+        return print_usage()
 
     auth = PlanAuth()
     try:

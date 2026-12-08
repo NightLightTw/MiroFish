@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 COST_LOG_NAME = "cost_log.jsonl"
 # usage.billing value the ChatGPT plan shim sends: the call drew on plan allowance, not dollars.
 PLAN_BILLING = "chatgpt_plan"
+# Record kind for a ChatGPT plan usage snapshot (chatgpt_plan/usage.py). Not a call: aggregate() skips it.
+PLAN_USAGE_KIND = "plan_usage"
 PROJECT_ID_RE = re.compile(r"^proj_[0-9a-f]{12}$")
 
 
@@ -124,6 +126,14 @@ def record_span(
         )
     except Exception as e:
         logger.warning("cost span record failed: %s", e)
+
+
+def record_plan_usage(ctx: CostContext, stage: str, snapshot: Dict[str, Any]) -> None:
+    """Append one plan usage snapshot; ``stage`` is start, during or end."""
+    _append(
+        _log_path(ctx),
+        {"kind": PLAN_USAGE_KIND, "ts": datetime.now().isoformat(), **_ids(ctx), "stage": stage, **snapshot},
+    )
 
 
 @contextmanager
@@ -307,7 +317,7 @@ def aggregate(records: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
     seen_spans = set()
     for rec in records:
         phase = rec.get("phase")
-        if phase not in _PHASE_VALUES:
+        if phase not in _PHASE_VALUES or rec.get("kind") == PLAN_USAGE_KIND:
             continue
         row = rows.setdefault((phase, rec.get("simulation_id")), _blank(phase, rec.get("simulation_id")))
         if rec.get("kind") == "phase":
