@@ -63,7 +63,44 @@ def t(key: str, **kwargs) -> str:
     return value
 
 
+def get_llm_locale() -> str:
+    """Language the LLM writes in: MIROFISH_LLM_LANGUAGE when set, else the UI locale.
+
+    The override covers callers that send no Accept-Language and background
+    threads that never called set_locale, both of which otherwise mean 'zh'.
+    """
+    forced = os.environ.get('MIROFISH_LLM_LANGUAGE', '').strip()
+    return forced if forced in _languages else get_locale()
+
+
+def llm_writes_chinese() -> bool:
+    """True for zh and zh-TW alike; get_llm_locale() tells the two apart."""
+    return get_llm_locale().startswith('zh')
+
+
 def get_language_instruction() -> str:
-    locale = get_locale()
-    lang_config = _languages.get(locale, _languages.get('zh', {}))
+    lang_config = _languages.get(get_llm_locale(), _languages.get('zh', {}))
     return lang_config.get('llmInstruction', '请使用中文回答。')
+
+
+def get_strict_language_instruction() -> str:
+    """Language instruction for simulated agents, which carry chat memory.
+
+    An agent that has already answered in another language tends to keep
+    using it, so the plain instruction is not always enough on its own.
+    """
+    instruction = get_language_instruction()
+    locale = get_llm_locale()
+    if locale == 'zh':
+        return instruction
+    if locale == 'zh-TW':
+        # Prompts and agent memory are often Simplified, which pulls replies that way.
+        return (
+            f"重要：{instruction}即使先前的訊息或上方的指示是簡體中文或其他語言，"
+            "所有回答都必須使用繁體中文，不得使用簡體字。"
+        )
+    return (
+        f"IMPORTANT: {instruction} Write every answer in that language, even if "
+        "earlier messages in this conversation or the instructions above are "
+        "in a different language."
+    )

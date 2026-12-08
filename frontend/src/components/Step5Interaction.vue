@@ -418,7 +418,13 @@ import { useI18n } from 'vue-i18n'
 import { chatWithReport, getReport, getAgentLog } from '../api/report'
 import { interviewAgents, getSimulationProfilesRealtime } from '../api/simulation'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+const HISTORY_WRAPPERS = {
+  zh: { user: '提问者', agent: '你', colon: '：', intro: '以下是我们之前的对话：', ask: '现在我的新问题是：' },
+  'zh-TW': { user: '提問者', agent: '你', colon: '：', intro: '以下是我們之前的對話：', ask: '現在我的新問題是：' },
+  en: { user: 'Interviewer', agent: 'You', colon: ': ', intro: 'Here is our conversation so far:', ask: 'My new question is: ' }
+}
 
 const props = defineProps({
   reportId: String,
@@ -721,12 +727,14 @@ const sendToAgent = async (message) => {
   // Build prompt with chat history
   let prompt = message
   if (chatHistory.value.length > 1) {
+    // A Simplified wrapper around the history pulls the agent's reply into Simplified Chinese.
+    const wrap = HISTORY_WRAPPERS[locale.value] || HISTORY_WRAPPERS.en
     const historyContext = chatHistory.value
       .slice(0, -1)
       .slice(-6)
-      .map(msg => `${msg.role === 'user' ? '提问者' : '你'}：${msg.content}`)
+      .map(msg => `${msg.role === 'user' ? wrap.user : wrap.agent}${wrap.colon}${msg.content}`)
       .join('\n')
-    prompt = `以下是我们之前的对话：\n${historyContext}\n\n现在我的新问题是：${message}`
+    prompt = `${wrap.intro}\n${historyContext}\n\n${wrap.ask}${message}`
   }
   
   const res = await interviewAgents({
