@@ -8,7 +8,11 @@ from app.api.simulation import (
     optimize_interview_prompt,
 )
 from app.services.oasis_profile_generator import OasisAgentProfile, OasisProfileGenerator
-from app.utils.locale import get_language_instruction, set_locale
+from app.utils.locale import (
+    get_language_instruction,
+    get_strict_language_instruction,
+    set_locale,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +50,7 @@ def test_traditional_chinese_gets_a_traditional_prefix_and_fields(tmp_path):
     prompt = optimize_interview_prompt("你怎麼看？")
 
     assert prompt.startswith(INTERVIEW_PROMPT_PREFIX_ZH_TW)
-    assert prompt.endswith(get_language_instruction())
+    assert prompt.endswith(get_strict_language_instruction())
     assert optimize_interview_prompt(prompt) == prompt
     persona_prompt = _generator()._build_group_persona_prompt("Acme", "Company", "", {}, "")
     assert "6. country: 國家（使用繁體中文" in persona_prompt
@@ -60,10 +64,18 @@ def test_other_locales_get_an_english_prefix_and_their_own_language(tmp_path):
     prompt = optimize_interview_prompt("What do you think?")
 
     assert prompt.startswith(INTERVIEW_PROMPT_PREFIX_EN)
-    assert prompt.endswith(get_language_instruction())
+    assert prompt.endswith(get_strict_language_instruction())
     assert optimize_interview_prompt(prompt) == prompt
     persona_prompt = _generator()._build_individual_persona_prompt("Ann", "Person", "", {}, "")
     assert "使用中文" not in persona_prompt
     assert _saved_default_country(tmp_path) == "China"
     fallback = _generator()._generate_profile_rule_based("Acme", "Organization", "", {})
     assert fallback["country"] == "China"
+
+
+def test_forced_llm_language_wins_over_the_ui_locale(tmp_path, monkeypatch):
+    set_locale('en')
+    monkeypatch.setenv('MIROFISH_LLM_LANGUAGE', 'zh-TW')
+
+    assert optimize_interview_prompt("你怎麼看？").startswith(INTERVIEW_PROMPT_PREFIX_ZH_TW)
+    assert _saved_default_country(tmp_path) == "中國"

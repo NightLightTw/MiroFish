@@ -13,7 +13,6 @@ from ..config import Config
 from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import (
     OasisProfileGenerator,
-    chinese_variant,
     partition_persona_entities,
 )
 from ..services.entity_roster import build_roster, drop_excluded
@@ -27,7 +26,13 @@ from ..services.simulation_runner import (
 from ..services.zep_graph_memory_updater import ZepGraphMemoryManager
 from ..utils.logger import get_logger
 from ..utils.cost_tracker import Phase, cost_context
-from ..utils.locale import t, get_locale, set_locale, get_language_instruction
+from ..utils.locale import (
+    t,
+    get_locale,
+    set_locale,
+    get_llm_locale,
+    get_strict_language_instruction,
+)
 from ..utils.zep_lifecycle import get_graph_readers, graph_lifecycle_lock
 from ..models.project import ProjectManager
 
@@ -90,11 +95,11 @@ def optimize_interview_prompt(prompt: str) -> str:
     # The agent answers in the prefix's language whatever the UI is set to,
     # so each locale gets a prefix in its own script and every locale but
     # Simplified Chinese also gets an explicit language instruction.
-    variant = chinese_variant()
-    if variant == 'zh':
+    locale = get_llm_locale()
+    if locale == 'zh':
         return f"{INTERVIEW_PROMPT_PREFIX}{prompt}"
-    prefix = INTERVIEW_PROMPT_PREFIX_ZH_TW if variant == 'zh-TW' else INTERVIEW_PROMPT_PREFIX_EN
-    return f"{prefix}{prompt}\n\n{get_language_instruction()}"
+    prefix = INTERVIEW_PROMPT_PREFIX_ZH_TW if locale == 'zh-TW' else INTERVIEW_PROMPT_PREFIX_EN
+    return f"{prefix}{prompt}\n\n{get_strict_language_instruction()}"
 
 
 # ============== 实体读取接口 ==============

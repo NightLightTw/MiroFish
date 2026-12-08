@@ -20,7 +20,7 @@ from datetime import datetime
 from openai import OpenAI
 from ..config import Config
 from ..utils.logger import get_logger
-from ..utils.locale import get_language_instruction, get_locale, set_locale, t
+from ..utils.locale import get_language_instruction, get_llm_locale, get_locale, set_locale, t
 from ..utils.openai_chat_compat import create_chat_completion, extract_chat_completion_text
 from ..utils.zep import (
     call_zep_read_with_retry,
@@ -230,17 +230,6 @@ def partition_persona_entities(
             candidates.append(entity)
 
     return candidates, skipped
-
-
-def chinese_variant() -> Optional[str]:
-    """'zh' or 'zh-TW' when the LLM writes Chinese for this locale, else None.
-
-    Stand-in for the locale helpers on feat/lang-output. Swap it for those at merge.
-    """
-    locale = get_locale()
-    if locale == 'zh-TW':
-        return 'zh-TW'
-    return 'zh' if locale.startswith('zh') else None
 
 
 @dataclass
@@ -893,17 +882,17 @@ class OasisProfileGenerator:
         language instruction for this field (and often for `profession` next
         to it) whenever the UI was not set to Chinese.
         """
-        variant = chinese_variant()
-        if variant == 'zh':
+        locale = get_llm_locale()
+        if locale == 'zh':
             return '国家（使用中文，如"中国"）'
-        if variant == 'zh-TW':
+        if locale == 'zh-TW':
             return '國家（使用繁體中文，如「台灣」）'
         return f"国家名称（{get_language_instruction()}）"
 
     @staticmethod
     def _default_country() -> str:
         """Country for a profile that has none, in the output language."""
-        return {'zh': '中国', 'zh-TW': '中國'}.get(chinese_variant(), 'China')
+        return {'zh': '中国', 'zh-TW': '中國'}.get(get_llm_locale(), 'China')
 
     def _build_individual_persona_prompt(
         self,
