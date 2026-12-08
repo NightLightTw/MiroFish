@@ -61,6 +61,41 @@
             {{ $t('step2.generateAgentPersonaDesc') }}
           </p>
 
+          <!-- Roster picker: who becomes an agent, confirmed before prepare -->
+          <div v-if="rosterLoading" class="roster-note">{{ $t('step2.rosterLoading') }}</div>
+          <div v-else-if="rosterError" class="roster-note">
+            {{ $t('step2.rosterLoadFailed', { error: rosterError }) }}
+            <button class="roster-link" @click="loadRoster">{{ $t('step2.rosterRetry') }}</button>
+          </div>
+          <div v-else-if="roster" class="roster-picker">
+            <div class="roster-head">
+              <span class="preview-title">{{ $t('step2.rosterTitle', { picked: pickedCount, total: roster.length }) }}</span>
+              <button class="roster-link" @click="setAllTicked(pickedCount < roster.length)">
+                {{ pickedCount < roster.length ? $t('step2.rosterSelectAll') : $t('step2.rosterSelectNone') }}
+              </button>
+            </div>
+            <p class="roster-note">{{ $t('step2.rosterHint') }}</p>
+            <div class="roster-list">
+              <label v-for="row in roster" :key="row.uuid" class="roster-row" :class="{ unticked: !row.ticked }">
+                <input type="checkbox" v-model="row.ticked" />
+                <span class="roster-main">
+                  <span class="roster-name">{{ row.name }}</span>
+                  <span class="roster-type">{{ row.type }}</span>
+                  <span v-if="row.duplicate_of.length" class="roster-dup">
+                    {{ $t('step2.rosterDuplicate', { names: row.duplicate_of.join(' / ') }) }}
+                  </span>
+                  <span class="roster-summary" :title="row.summary">{{ row.summary || $t('step2.noBio') }}</span>
+                </span>
+              </label>
+            </div>
+            <p v-if="rosterSkipped.length" class="roster-note">
+              {{ $t('step2.rosterSkipped', { count: rosterSkipped.length, names: rosterSkipped.map(s => s.name).join(' / ') }) }}
+            </p>
+            <button class="action-btn primary" :disabled="pickedCount === 0" @click="confirmRoster">
+              {{ $t('step2.rosterStart', { count: pickedCount }) }}
+            </button>
+          </div>
+
           <!-- Profiles Stats -->
           <div v-if="profiles.length > 0" class="stats-grid">
             <div class="stat-card">
@@ -640,6 +675,8 @@ import { useRoute } from 'vue-router'
 import {
   prepareSimulation,
   getPrepareStatus,
+  getSimulation,
+  getSimulationRoster,
   getSimulationProfilesRealtime,
   getSimulationConfig,
   getSimulationConfigRealtime
@@ -781,8 +818,47 @@ const selectProfile = (profile) => {
   selectedProfile.value = profile
 }
 
-// 自动开始准备模拟
-const startPrepareSimulation = async () => {
+const pickedTypes = () => (route.query.types || '').split(',').filter(Boolean)
+
+// null until the candidates load, and again once the user confirms them
+const roster = ref(null)
+const rosterSkipped = ref([])
+const rosterLoading = ref(false)
+const rosterError = ref('')
+const pickedCount = computed(() => (roster.value || []).filter(row => row.ticked).length)
+
+const setAllTicked = (ticked) => {
+  roster.value.forEach(row => { row.ticked = ticked })
+}
+
+const loadRoster = async () => {
+  phase.value = 1
+  rosterLoading.value = true
+  rosterError.value = ''
+  try {
+    const res = await getSimulationRoster(props.simulationId, pickedTypes())
+    rosterSkipped.value = res.data.skipped
+    // Same type then name, so "Laura" and "Laura Djalo" sit next to each other
+    roster.value = res.data.entities
+      .map(row => ({ ...row, ticked: !row.excluded }))
+      .sort((a, b) => a.type.localeCompare(b.type) || a.name.localeCompare(b.name))
+    addLog(t('log.zepEntitiesFound', { count: roster.value.length }))
+  } catch (err) {
+    rosterError.value = err.message
+  } finally {
+    rosterLoading.value = false
+  }
+}
+
+const confirmRoster = () => {
+  const excluded = roster.value.filter(row => !row.ticked).map(row => row.uuid)
+  roster.value = null
+  startPrepareSimulation(excluded)
+}
+
+// excludedUuids: entities unticked in the roster. Omitted when the roster was
+// not shown, so the backend keeps the set stored with the simulation.
+const startPrepareSimulation = async (excludedUuids) => {
   if (!props.simulationId) {
     addLog(t('log.errorMissingSimId'))
     emit('update-status', 'error')
@@ -796,12 +872,13 @@ const startPrepareSimulation = async () => {
   emit('update-status', 'processing')
   
   try {
-    const pickedTypes = (route.query.types || '').split(',').filter(Boolean)
+    const types = pickedTypes()
     const res = await prepareSimulation({
       simulation_id: props.simulationId,
       use_llm_for_profiles: true,
       parallel_profile_count: 5,
-      ...(pickedTypes.length ? { entity_types: pickedTypes } : {})
+      ...(types.length ? { entity_types: types } : {}),
+      ...(excludedUuids ? { excluded_entity_uuids: excludedUuids } : {})
     })
     
     if (res.success && res.data) {
@@ -1093,10 +1170,15 @@ watch(() => props.systemLogs?.length, () => {
   })
 })
 
-onMounted(() => {
-  // 自动开始准备流程
-  if (props.simulationId) {
-    addLog(t('log.step2Init'))
+onMounted(async () => {
+  if (!props.simulationId) return
+  addLog(t('log.step2Init'))
+  // A simulation that has not been prepared yet (or failed to) shows the
+  // roster first. Anything further along resumes as before.
+  const sim = await getSimulation(props.simulationId).catch(() => null)
+  if (['created', 'failed'].includes(sim?.data?.status)) {
+    loadRoster()
+  } else {
     startPrepareSimulation()
   }
 })
@@ -1345,6 +1427,87 @@ onUnmounted(() => {
   color: #666;
   text-transform: uppercase;
   letter-spacing: 0.5px;
+}
+
+.roster-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.roster-note {
+  font-size: 12px;
+  color: #666;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+
+.roster-link {
+  border: none;
+  background: none;
+  padding: 0;
+  font-size: 12px;
+  color: #1565C0;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.roster-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid #EEE;
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+
+.roster-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid #F3F3F3;
+  cursor: pointer;
+}
+
+.roster-row.unticked {
+  opacity: 0.5;
+}
+
+.roster-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.roster-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.roster-type,
+.roster-dup {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #F5F5F5;
+  color: #666;
+}
+
+.roster-dup {
+  background: #FFF3E0;
+  color: #E65100;
+}
+
+.roster-summary {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #666;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .profiles-list {
