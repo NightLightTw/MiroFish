@@ -1463,10 +1463,15 @@ class ZepToolsService:
                 
                 twitter_response = twitter_result.get("response", "")
                 reddit_response = reddit_result.get("response", "")
+                twitter_response = twitter_response if isinstance(twitter_response, str) else ""
+                reddit_response = reddit_response if isinstance(reddit_response, str) else ""
 
                 # 清理可能的工具调用 JSON 包裹
                 twitter_response = self._clean_tool_call_response(twitter_response)
                 reddit_response = self._clean_tool_call_response(reddit_response)
+                # An agent that answered on neither platform is not interview evidence.
+                if not twitter_response.strip() and not reddit_response.strip():
+                    continue
 
                 # 始终输出双平台标记
                 twitter_text = twitter_response if twitter_response else "（该平台未获得回复）"
@@ -1530,6 +1535,8 @@ class ZepToolsService:
                 interviews=result.interviews,
                 interview_requirement=interview_requirement
             )
+        else:
+            result.summary = "未获得有效的Agent采访回复，请检查模拟环境状态后重试。"
         
         logger.info(t("console.interviewAgentsComplete", count=result.interviewed_count))
         return result
@@ -1666,17 +1673,19 @@ class ZepToolsService:
                 temperature=0.3
             )
             
-            selected_indices = response.get("selected_indices", [])[:max_agents]
+            selected_indices = response.get("selected_indices", [])
+            if not isinstance(selected_indices, list):
+                raise ValueError("selected_indices must be a list")
             reasoning = response.get("reasoning", "基于相关性自动选择")
-            
-            # 获取选中的Agent完整信息
-            selected_agents = []
+
+            # Validate and deduplicate before applying the interview budget.
+            # Repeated model choices must not become repeated evidence rows.
             valid_indices = []
             for idx in selected_indices:
-                if 0 <= idx < len(profiles):
-                    selected_agents.append(profiles[idx])
+                if type(idx) is int and 0 <= idx < len(profiles) and idx not in valid_indices:
                     valid_indices.append(idx)
-            
+            valid_indices = valid_indices[:max_agents]
+            selected_agents = [profiles[idx] for idx in valid_indices]
             return selected_agents, valid_indices, reasoning
             
         except Exception as e:
