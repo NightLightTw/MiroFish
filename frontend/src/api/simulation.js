@@ -186,3 +186,27 @@ export const interviewAgents = (data) => {
 export const getSimulationHistory = (limit = 20) => {
   return service.get('/api/simulation/history', { params: { limit } })
 }
+
+/**
+ * Providers and model ids the server can run agents on (never keys)
+ */
+export const getModelProviders = () => {
+  return service.get('/api/simulation/model-providers')
+}
+
+/**
+ * The simulation's per-agent model mix
+ * @param {string} simulationId
+ */
+export const getModelMix = (simulationId) => {
+  return service.get(`/api/simulation/${simulationId}/model-mix`)
+}
+
+/**
+ * Save the model mix; empty choices go back to the .env model
+ * @param {string} simulationId
+ * @param {Object} data - { choices: [{ provider, model, weight }], overrides: { agentId: { provider, model } } }
+ */
+export const saveModelMix = (simulationId, data) => {
+  return service.put(`/api/simulation/${simulationId}/model-mix`, data)
+}

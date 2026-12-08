@@ -106,6 +106,25 @@
     "agentTypesHint": "Organizations, products and platforms are unchecked by default so they do not post like people.",
     "agentTypeCount": "{count}"
   },
+  "modelMix": {
+    "title": "Model mix",
+    "desc": "Let different agents be played by different models. Each agent keeps one model for the whole run, the same on Twitter and Reddit. With nothing chosen, the .env models are used.",
+    "provider": "Provider",
+    "model": "Model",
+    "modelPlaceholder": "Type or pick a model ID",
+    "weight": "Weight",
+    "addModel": "Add model",
+    "remove": "Remove",
+    "apply": "Apply and assign",
+    "unsaved": "Changes not applied yet",
+    "noProviders": "No provider available. Check the LLM settings in .env",
+    "usingDefault": "Using the .env model settings",
+    "assignmentTitle": "Agents and their models",
+    "agent": "Agent",
+    "manual": "Set by hand",
+    "countAgents": "{count} agents",
+    "saveFailed": "Could not save: {error}"
+  },
   "step2": {
     "simInstanceInit": "Simulation Instance Initialization",
     "simInstanceDesc": "Create a new simulation instance and pull world parameter templates",

@@ -106,6 +106,25 @@
     "agentTypesHint": "公司、產品、平台類預設不勾選，避免它們像人一樣發文。",
     "agentTypeCount": "{count} 個"
   },
+  "modelMix": {
+    "title": "模型組合",
+    "desc": "讓不同角色由不同模型扮演。每個角色整場模擬固定用同一個模型，Twitter 與 Reddit 相同。不選擇時沿用 .env 的設定。",
+    "provider": "供應商",
+    "model": "模型",
+    "modelPlaceholder": "輸入或選擇模型 ID",
+    "weight": "權重",
+    "addModel": "新增模型",
+    "remove": "移除",
+    "apply": "套用並分配",
+    "unsaved": "有尚未套用的變更",
+    "noProviders": "沒有可用的供應商，請確認 .env 的 LLM 設定",
+    "usingDefault": "目前沿用 .env 的模型設定",
+    "assignmentTitle": "角色與模型對照",
+    "agent": "角色",
+    "manual": "手動指定",
+    "countAgents": "{count} 個角色",
+    "saveFailed": "儲存失敗：{error}"
+  },
   "step2": {
     "simInstanceInit": "模擬實例初始化",
     "simInstanceDesc": "新建simulation實例，拉取模擬世界參數模版",
