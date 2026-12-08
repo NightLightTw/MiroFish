@@ -105,6 +105,11 @@ _REPORT_TEXT = {
         'question_view': "关于{topic}，您的观点是什么？",
         'question_impact': "这件事对您或您所代表的群体有什么影响？",
         'question_solution': "您认为应该如何解决或改进这个问题？",
+        'fact_valid_at': "生效：{time}",
+        'fact_invalid_at': "已失效：{time}",
+        'fact_invalid': "已失效",
+        'fact_time_wrap': "{fact}（{notes}）",
+        'fact_time_joiner': "；",
     },
     'zh-TW': {
         'no_profiles': "找不到可採訪的 Agent 人設檔案",
@@ -122,6 +127,11 @@ _REPORT_TEXT = {
         'question_view': "關於{topic}，您的觀點是什麼？",
         'question_impact': "這件事對您或您所代表的群體有什麼影響？",
         'question_solution': "您認為應該如何解決或改善這個問題？",
+        'fact_valid_at': "生效：{time}",
+        'fact_invalid_at': "已失效：{time}",
+        'fact_invalid': "已失效",
+        'fact_time_wrap': "{fact}（{notes}）",
+        'fact_time_joiner': "；",
     },
     'en': {
         'no_profiles': "No agent persona files were found to interview.",
@@ -139,6 +149,11 @@ _REPORT_TEXT = {
         'question_view': "What is your view on {topic}?",
         'question_impact': "How does this affect you or the group you represent?",
         'question_solution': "How do you think this should be resolved or improved?",
+        'fact_valid_at': "valid from {time}",
+        'fact_invalid_at': "no longer valid since {time}",
+        'fact_invalid': "no longer valid",
+        'fact_time_wrap': "{fact} ({notes})",
+        'fact_time_joiner': "; ",
     },
 }
 
@@ -146,6 +161,37 @@ _REPORT_TEXT = {
 def _report_text(key: str, **kwargs) -> str:
     texts = _REPORT_TEXT.get(get_llm_locale(), _REPORT_TEXT['en'])
     return texts[key].format(**kwargs)
+
+
+# Entity summaries added to an edge search by scope="both". Kept small so a
+# search result stays close to its previous size.
+NODE_RESULTS_PER_SEARCH = 5
+
+
+def _fact_time(value: Any) -> str:
+    """Shorten a Zep timestamp to a date, or to minutes when it has a time."""
+    text = str(value).replace("T", " ")[:16]
+    return text[:10] if text.endswith(" 00:00") else text
+
+
+def _fact_with_time(fact: str, valid_at: Any, invalid_at: Any, expired_at: Any) -> str:
+    """Append when a fact became true and whether it was later replaced."""
+    notes = []
+    if valid_at:
+        notes.append(_report_text('fact_valid_at', time=_fact_time(valid_at)))
+    if invalid_at:
+        notes.append(_report_text('fact_invalid_at', time=_fact_time(invalid_at)))
+    elif expired_at:
+        # expired_at is the wall-clock time Zep replaced the edge, not a
+        # story time, so it is reported without a date.
+        notes.append(_report_text('fact_invalid'))
+    if not notes:
+        return fact
+    return _report_text(
+        'fact_time_wrap',
+        fact=fact,
+        notes=_report_text('fact_time_joiner').join(notes),
+    )
 
 
 def _interview_prompt_prefix() -> str:
@@ -593,7 +639,7 @@ class ZepToolsService:
             graph_id: 图谱ID (Standalone Graph)
             query: 搜索查询
             limit: 返回结果数量
-            scope: 搜索范围，"edges" 或 "nodes"
+            scope: 搜索范围，"edges"、"nodes" 或 "both"（边 + 少量实体摘要）
             
         Returns:
             SearchResult: 搜索结果
@@ -603,38 +649,51 @@ class ZepToolsService:
         zep_query = normalize_zep_search_query(query)
         zep_limit = normalize_zep_search_limit(limit)
 
+        # Zep searches one scope per request, so "both" is an edge search
+        # followed by a small entity search.
+        scope_limits = (
+            [("edges", zep_limit), ("nodes", min(zep_limit, NODE_RESULTS_PER_SEARCH))]
+            if scope == "both"
+            else [(scope, zep_limit)]
+        )
+
         try:
-            search_results = self._call_with_retry(
-                func=lambda: self.client.graph.search(
-                    graph_id=graph_id,
-                    query=zep_query,
-                    limit=zep_limit,
-                    scope=scope,
-                    reranker="cross_encoder"
-                ),
-                operation_name=t("console.graphSearchOp", graphId=graph_id)
-            )
-            
             facts = []
             edges = []
             nodes = []
-            
-            # 解析边搜索结果
-            if hasattr(search_results, 'edges') and search_results.edges:
-                for edge in search_results.edges:
-                    if hasattr(edge, 'fact') and edge.fact:
-                        facts.append(edge.fact)
+
+            for zep_scope, scope_limit in scope_limits:
+                search_results = self._call_with_retry(
+                    func=lambda: self.client.graph.search(
+                        graph_id=graph_id,
+                        query=zep_query,
+                        limit=scope_limit,
+                        scope=zep_scope,
+                        reranker="cross_encoder"
+                    ),
+                    operation_name=t("console.graphSearchOp", graphId=graph_id)
+                )
+
+                for edge in getattr(search_results, 'edges', None) or []:
+                    valid_at = getattr(edge, 'valid_at', None)
+                    invalid_at = getattr(edge, 'invalid_at', None)
+                    expired_at = getattr(edge, 'expired_at', None)
+                    if getattr(edge, 'fact', None):
+                        facts.append(
+                            _fact_with_time(edge.fact, valid_at, invalid_at, expired_at)
+                        )
                     edges.append({
                         "uuid": getattr(edge, 'uuid_', None) or getattr(edge, 'uuid', ''),
                         "name": getattr(edge, 'name', ''),
                         "fact": getattr(edge, 'fact', ''),
                         "source_node_uuid": getattr(edge, 'source_node_uuid', ''),
                         "target_node_uuid": getattr(edge, 'target_node_uuid', ''),
+                        "valid_at": valid_at,
+                        "invalid_at": invalid_at,
+                        "expired_at": expired_at,
                     })
-            
-            # 解析节点搜索结果
-            if hasattr(search_results, 'nodes') and search_results.nodes:
-                for node in search_results.nodes:
+
+                for node in getattr(search_results, 'nodes', None) or []:
                     nodes.append({
                         "uuid": getattr(node, 'uuid_', None) or getattr(node, 'uuid', ''),
                         "name": getattr(node, 'name', ''),
@@ -642,9 +701,9 @@ class ZepToolsService:
                         "summary": getattr(node, 'summary', ''),
                     })
                     # 节点摘要也算作事实
-                    if hasattr(node, 'summary') and node.summary:
+                    if getattr(node, 'summary', None):
                         facts.append(f"[{node.name}]: {node.summary}")
-            
+
             logger.info(t("console.searchComplete", count=len(facts)))
             
             return SearchResult(
@@ -1133,7 +1192,7 @@ class ZepToolsService:
             graph_id=graph_id,
             query=query,
             limit=20,
-            scope="edges"
+            scope="both"
         )
         for fact in main_search.facts:
             if fact not in seen_facts:
@@ -1385,7 +1444,7 @@ class ZepToolsService:
             graph_id=graph_id,
             query=query,
             limit=limit,
-            scope="edges"
+            scope="both"
         )
         
         logger.info(t("console.quickSearchComplete", count=result.total_count))
