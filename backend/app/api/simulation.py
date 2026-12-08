@@ -1889,9 +1889,13 @@ def get_run_status(simulation_id: str):
                 "reddit_actions_count": 200,
                 "total_actions_count": 350,
                 "started_at": "2025-12-01T10:00:00",
-                "updated_at": "2025-12-01T10:30:00"
+                "updated_at": "2025-12-01T10:30:00",
+                "env_alive": false
             }
         }
+
+    runner_status "completed" with env_alive true means the rounds are done
+    and the process still answers interviews; /close-env ends that.
     """
     try:
         run_state = SimulationRunner.get_run_state(simulation_id)
@@ -1908,12 +1912,16 @@ def get_run_status(simulation_id: str):
                     "twitter_actions_count": 0,
                     "reddit_actions_count": 0,
                     "total_actions_count": 0,
+                    "env_alive": False,
                 }
             })
         
         return jsonify({
             "success": True,
-            "data": run_state.to_dict()
+            "data": {
+                **run_state.to_dict(),
+                "env_alive": SimulationRunner.check_env_alive(simulation_id),
+            }
         })
         
     except Exception as e:

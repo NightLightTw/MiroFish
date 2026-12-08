@@ -143,6 +143,8 @@
               </svg>
               <span>{{ $t('step5.sendSurvey') }}</span>
             </button>
+            <div class="tab-divider"></div>
+            <EnvStatusChip :simulation-id="simulationId" />
           </div>
         </div>
 
