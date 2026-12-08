@@ -232,6 +232,17 @@ def partition_persona_entities(
     return candidates, skipped
 
 
+def chinese_variant() -> Optional[str]:
+    """'zh' or 'zh-TW' when the LLM writes Chinese for this locale, else None.
+
+    Stand-in for the locale helpers on feat/lang-output. Swap it for those at merge.
+    """
+    locale = get_locale()
+    if locale == 'zh-TW':
+        return 'zh-TW'
+    return 'zh' if locale.startswith('zh') else None
+
+
 @dataclass
 class OasisAgentProfile:
     """OASIS Agent Profile数据结构"""
@@ -882,9 +893,17 @@ class OasisProfileGenerator:
         language instruction for this field (and often for `profession` next
         to it) whenever the UI was not set to Chinese.
         """
-        if get_locale() in ('zh', 'zh-TW'):
+        variant = chinese_variant()
+        if variant == 'zh':
             return '国家（使用中文，如"中国"）'
+        if variant == 'zh-TW':
+            return '國家（使用繁體中文，如「台灣」）'
         return f"国家名称（{get_language_instruction()}）"
+
+    @staticmethod
+    def _default_country() -> str:
+        """Country for a profile that has none, in the output language."""
+        return {'zh': '中国', 'zh-TW': '中國'}.get(chinese_variant(), 'China')
 
     def _build_individual_persona_prompt(
         self,
@@ -1026,7 +1045,7 @@ class OasisProfileGenerator:
                 "age": 30,  # 机构虚拟年龄
                 "gender": "other",  # 机构使用other
                 "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
+                "country": self._default_country(),
                 "profession": "Media",
                 "interested_topics": ["General News", "Current Events", "Public Affairs"],
             }
@@ -1038,7 +1057,7 @@ class OasisProfileGenerator:
                 "age": 30,  # 机构虚拟年龄
                 "gender": "other",  # 机构使用other
                 "mbti": "ISTJ",  # 机构风格：严谨保守
-                "country": "中国",
+                "country": self._default_country(),
                 "profession": entity_type,
                 "interested_topics": ["Public Policy", "Community", "Official Announcements"],
             }
@@ -1409,7 +1428,7 @@ class OasisProfileGenerator:
                 "age": profile.age if profile.age else 30,
                 "gender": self._normalize_gender(profile.gender),
                 "mbti": profile.mbti if profile.mbti else "ISTJ",
-                "country": profile.country if profile.country else "中国",
+                "country": profile.country if profile.country else self._default_country(),
             }
             
             # 可选字段

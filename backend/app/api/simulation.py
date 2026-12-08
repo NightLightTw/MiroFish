@@ -13,8 +13,10 @@ from ..config import Config
 from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import (
     OasisProfileGenerator,
+    chinese_variant,
     partition_persona_entities,
 )
+from ..services.entity_roster import build_roster, drop_excluded
 from ..services.simulation_manager import SimulationManager, SimulationStatus
 from ..services.simulation_runner import (
     SimulationRunner,
@@ -61,6 +63,12 @@ INTERVIEW_PROMPT_PREFIX_EN = (
     "Drawing on your persona and all your past memories and actions, reply to "
     "me directly in plain text without calling any tools: "
 )
+INTERVIEW_PROMPT_PREFIX_ZH_TW = "結合你的人設、所有的過往記憶與行動，不呼叫任何工具，直接用文字回覆我："
+_INTERVIEW_PROMPT_PREFIXES = (
+    INTERVIEW_PROMPT_PREFIX,
+    INTERVIEW_PROMPT_PREFIX_EN,
+    INTERVIEW_PROMPT_PREFIX_ZH_TW,
+)
 
 
 def optimize_interview_prompt(prompt: str) -> str:
@@ -76,14 +84,16 @@ def optimize_interview_prompt(prompt: str) -> str:
     if not prompt:
         return prompt
     # 避免重复添加前缀
-    if prompt.startswith((INTERVIEW_PROMPT_PREFIX, INTERVIEW_PROMPT_PREFIX_EN)):
+    if prompt.startswith(_INTERVIEW_PROMPT_PREFIXES):
         return prompt
-    # A Chinese prefix makes the agent answer in Chinese whatever language
-    # the UI is set to, so other locales get the English prefix and an
-    # explicit language instruction.
-    if get_locale() in ('zh', 'zh-TW'):
+    # The agent answers in the prefix's language whatever the UI is set to,
+    # so each locale gets a prefix in its own script and every locale but
+    # Simplified Chinese also gets an explicit language instruction.
+    variant = chinese_variant()
+    if variant == 'zh':
         return f"{INTERVIEW_PROMPT_PREFIX}{prompt}"
-    return f"{INTERVIEW_PROMPT_PREFIX_EN}{prompt}\n\n{get_language_instruction()}"
+    prefix = INTERVIEW_PROMPT_PREFIX_ZH_TW if variant == 'zh-TW' else INTERVIEW_PROMPT_PREFIX_EN
+    return f"{prefix}{prompt}\n\n{get_language_instruction()}"
 
 
 # ============== 实体读取接口 ==============
@@ -399,6 +409,54 @@ def _check_simulation_prepared(simulation_id: str) -> tuple:
         return False, {"reason": f"读取状态文件失败: {str(e)}"}
 
 
+@simulation_bp.route('/<simulation_id>/roster', methods=['GET'])
+def get_simulation_roster(simulation_id: str):
+    """
+    The entities prepare would turn into agents, for review before prepare.
+
+    Query: entity_types, comma separated, the same filter prepare takes.
+    Each row carries uuid, name, type, summary, duplicate_of (names of
+    same-type entities it may duplicate) and excluded (unticked earlier).
+    `skipped` lists the names dropped as non-entity names, with the reason.
+    """
+    try:
+        state = SimulationManager().get_simulation(simulation_id)
+        if not state:
+            return jsonify({
+                "success": False,
+                "error": t('api.simulationNotFound', id=simulation_id)
+            }), 404
+
+        entity_types_str = request.args.get('entity_types', '')
+        entity_types = [name.strip() for name in entity_types_str.split(',') if name.strip()]
+
+        filtered = ZepEntityReader().filter_defined_entities(
+            graph_id=state.graph_id,
+            defined_entity_types=entity_types or None,
+            enrich_with_edges=False
+        )
+        usable, skipped = partition_persona_entities(filtered.entities)
+
+        return jsonify({
+            "success": True,
+            "data": {
+                "entities": build_roster(usable, state.excluded_entity_uuids),
+                "skipped": [
+                    {"name": str(entity.name), "reason": reason}
+                    for entity, reason in skipped
+                ],
+            }
+        })
+
+    except Exception as e:
+        logger.error(f"Failed to read the entity roster: {str(e)}")
+        return jsonify({
+            "success": False,
+            "error": str(e),
+            "traceback": traceback.format_exc()
+        }), 500
+
+
 @simulation_bp.route('/prepare', methods=['POST'])
 def prepare_simulation():
     """
@@ -510,7 +568,17 @@ def prepare_simulation():
         entity_types_list = data.get('entity_types')
         use_llm_for_profiles = data.get('use_llm_for_profiles', True)
         parallel_profile_count = data.get('parallel_profile_count', 5)
-        
+
+        # Omitting the field keeps the roster the user chose last time.
+        if 'excluded_entity_uuids' in data:
+            excluded = data['excluded_entity_uuids']
+            if not isinstance(excluded, list) or not all(isinstance(u, str) for u in excluded):
+                return jsonify({
+                    "success": False,
+                    "error": "excluded_entity_uuids must be a list of entity uuids"
+                }), 400
+            state.excluded_entity_uuids = excluded
+
         # ========== 同步获取实体数量（在后台任务启动前） ==========
         # 这样前端在调用prepare后立即就能获取到预期Agent总数
         try:
@@ -525,6 +593,7 @@ def prepare_simulation():
             # 保存实体数量到状态（供前端立即获取）
             # 与准备流程使用同一套过滤规则，避免前端预期的Agent总数永远达不到
             usable_preview, _ = partition_persona_entities(filtered_preview.entities)
+            usable_preview = drop_excluded(usable_preview, state.excluded_entity_uuids)
             state.entities_count = len(usable_preview)
             state.entity_types = list(filtered_preview.entity_types)
             logger.info(f"预期实体数量: {len(usable_preview)}, 类型: {filtered_preview.entity_types}")

@@ -20,6 +20,7 @@ from .oasis_profile_generator import (
     OasisAgentProfile,
     partition_persona_entities,
 )
+from .entity_roster import drop_excluded
 from .simulation_config_generator import SimulationConfigGenerator, SimulationParameters
 from ..utils.locale import t
 
@@ -63,7 +64,10 @@ class SimulationState:
     entities_count: int = 0
     profiles_count: int = 0
     entity_types: List[str] = field(default_factory=list)
-    
+    # Graph entities the user unticked in the roster picker. Kept with the
+    # simulation so a re-prepare builds the same roster.
+    excluded_entity_uuids: List[str] = field(default_factory=list)
+
     # 配置生成信息
     profiles_generated: bool = False
     config_generated: bool = False
@@ -93,6 +97,7 @@ class SimulationState:
             "entities_count": self.entities_count,
             "profiles_count": self.profiles_count,
             "entity_types": self.entity_types,
+            "excluded_entity_uuids": self.excluded_entity_uuids,
             "profiles_generated": self.profiles_generated,
             "config_generated": self.config_generated,
             "config_reasoning": self.config_reasoning,
@@ -195,6 +200,7 @@ class SimulationManager:
             entities_count=data.get("entities_count", 0),
             profiles_count=data.get("profiles_count", 0),
             entity_types=data.get("entity_types", []),
+            excluded_entity_uuids=data.get("excluded_entity_uuids", []),
             profiles_generated=data.get("profiles_generated", False),
             config_generated=data.get("config_generated", False),
             config_reasoning=data.get("config_reasoning", ""),
@@ -315,6 +321,7 @@ class SimulationManager:
                     name=skipped_entity.name,
                     reason=reason
                 ))
+            usable_entities = drop_excluded(usable_entities, state.excluded_entity_uuids)
 
             # entities_count 对外即"预期Agent总数"（expected_entities_count），
             # 因此记录实际可用的实体数，被剔除的部分通过上面的日志体现
