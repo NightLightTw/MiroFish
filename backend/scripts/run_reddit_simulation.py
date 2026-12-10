@@ -601,7 +601,7 @@ class RedditSimulationRunner:
         # 执行初始事件
         event_config = self.config.get("event_config", {})
         initial_posts = event_config.get("initial_posts", [])
-        # 读取定时事件并按轮次分组（轮次为 1 基：第 1 轮对应首个循环迭代）
+        # 按列表顺序把定时事件均匀排进实际轮次（轮次为 1 基：第 1 轮对应首个循环迭代）
         events_by_round, event_warnings = group_events_by_round(
             event_config.get("scheduled_events", []), total_rounds
         )

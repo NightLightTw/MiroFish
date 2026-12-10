@@ -137,51 +137,51 @@ def _round_end_counts(entries):
 @pytest.mark.parametrize("platform", ["twitter", "reddit"])
 def test_events_fire_in_their_round_with_no_active_agents_and_are_logged(monkeypatch, tmp_path, platform):
     events = [
-        {"round": 2, "content": "甲一", "poster_agent_id": 1},
-        {"round": 2, "content": "乙", "poster_agent_id": 0},
-        {"round": 2, "content": "甲二", "poster_agent_id": 1},
-        {"round": 3, "content": "丙", "poster_agent_id": 0},
+        {"content": "起", "poster_agent_id": 0},
+        {"content": "甲一", "poster_agent_id": 1},
+        {"content": "甲二", "poster_agent_id": 1},
+        {"content": "丙", "poster_agent_id": 0},
+        {"content": "末", "poster_agent_id": 0},
     ]
 
     env, result, entries = _run(monkeypatch, tmp_path, platform, _config(events))
 
     # 默认并行路径：本轮没有活跃 Agent 时，定时事件依然触发
+    # 5 条事件、4 轮：按顺序排进第 1、2、2、3、4 轮
     steps = _manual_steps(env)
-    assert len(steps) == 2
+    assert len(steps) == 4
 
     # 同一 Agent 同一轮的多条帖子合并为列表，不互相覆盖
     agent_0 = env.agent_graph.get_agent(0)
     agent_1 = env.agent_graph.get_agent(1)
-    assert [a.action_args["content"] for a in steps[0][agent_1]] == ["甲一", "甲二"]
-    assert steps[0][agent_0].action_args["content"] == "乙"
+    assert [a.action_args["content"] for a in steps[1][agent_1]] == ["甲一", "甲二"]
+    assert steps[0][agent_0].action_args["content"] == "起"
 
     # 动作日志：每条帖子只记录一次，记录在其触发轮次
     assert sorted(_posts(entries)) == sorted([
-        (2, 1, "甲一"), (2, 0, "乙"), (2, 1, "甲二"), (3, 0, "丙"),
+        (1, 0, "起"), (2, 1, "甲一"), (2, 1, "甲二"), (3, 0, "丙"), (4, 0, "末"),
     ])
-    assert _round_end_counts(entries) == {0: 0, 1: 0, 2: 3, 3: 1, 4: 0}
-    assert result.total_actions == 4
+    assert _round_end_counts(entries) == {0: 0, 1: 1, 2: 2, 3: 1, 4: 1}
+    assert result.total_actions == 5
     assert entries[-1]["event_type"] == "simulation_end"
-    assert entries[-1]["total_actions"] == 4
+    assert entries[-1]["total_actions"] == 5
 
 
 @pytest.mark.parametrize("platform", ["twitter", "reddit"])
 def test_malformed_and_unresolvable_events_do_not_abort_the_run(monkeypatch, tmp_path, platform):
     events = [
         "不是对象",
-        {"round": "abc", "content": "非数字轮次", "poster_agent_id": 0},
-        {"round": 2.5, "content": "非整数轮次", "poster_agent_id": 0},
-        {"round": 1, "content": "", "poster_agent_id": 0},
-        {"round": 9, "content": "超出轮数", "poster_agent_id": 0},
-        {"round": 1, "content": "未知 Agent", "poster_agent_id": 99},
-        {"round": 1, "content": "有效", "poster_agent_id": 0},
+        {"content": "", "poster_agent_id": 0},
+        {"content": "未知 Agent", "poster_agent_id": 99},
+        {"content": "有效", "poster_agent_id": 0},
     ]
 
     env, result, entries = _run(monkeypatch, tmp_path, platform, _config(events))
 
-    assert _posts(entries) == [(1, 0, "有效")]
+    # 两条有效事件排进第 2、3 轮；第 2 轮的 Agent 不存在，跳过
+    assert _posts(entries) == [(3, 0, "有效")]
     assert len(_manual_steps(env)) == 1
-    assert _round_end_counts(entries) == {0: 0, 1: 1, 2: 0, 3: 0, 4: 0}
+    assert _round_end_counts(entries) == {0: 0, 1: 0, 2: 0, 3: 1, 4: 0}
     assert entries[-1]["event_type"] == "simulation_end"
 
 
@@ -191,7 +191,7 @@ def test_events_publish_before_active_agents_act_and_are_not_logged_twice(monkey
         {"agent_id": i, "active_hours": list(range(24)), "activity_level": 1.0}
         for i in range(2)
     ]
-    events = [{"round": 2, "content": "事件", "poster_agent_id": 0}]
+    events = [{"content": "事件", "poster_agent_id": 0}]
 
     env, result, entries = _run(
         monkeypatch, tmp_path, platform, _config(events, agent_configs)

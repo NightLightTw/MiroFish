@@ -1,18 +1,46 @@
 from scripts.scheduled_events import build_post_actions, group_events_by_round
 
 
-def _event(round_value, content="内容", poster_agent_id=0):
-    return {"round": round_value, "content": content, "poster_agent_id": poster_agent_id}
+def _event(content="内容", poster_agent_id=0, **extra):
+    return {"content": content, "poster_agent_id": poster_agent_id, **extra}
 
 
-def test_groups_valid_events_by_round_in_input_order():
-    events = [_event(2, "甲"), _event(1, "乙"), _event(2, "丙")]
+def _contents(by_round):
+    return {r: [e["content"] for e in events] for r, events in by_round.items()}
+
+
+def test_events_are_spread_evenly_across_the_run_in_list_order():
+    events = [_event(c) for c in "甲乙丙丁戊己庚"]
+
+    by_round, warnings = group_events_by_round(events, total_rounds=40)
+
+    assert warnings == []
+    assert _contents(by_round) == {5: ["甲"], 10: ["乙"], 15: ["丙"], 20: ["丁"], 25: ["戊"], 30: ["己"], 35: ["庚"]}
+
+
+def test_round_written_in_the_event_is_ignored():
+    events = [_event("晚", round=99), _event("缺"), _event("早", round=1)]
+
+    by_round, warnings = group_events_by_round(events, total_rounds=8)
+
+    assert warnings == []
+    assert _contents(by_round) == {2: ["晚"], 4: ["缺"], 6: ["早"]}
+
+
+def test_more_events_than_rounds_share_rounds_and_all_fire():
+    events = [_event(str(i)) for i in range(5)]
 
     by_round, warnings = group_events_by_round(events, total_rounds=3)
 
     assert warnings == []
-    assert [e["content"] for e in by_round[1]] == ["乙"]
-    assert [e["content"] for e in by_round[2]] == ["甲", "丙"]
+    assert _contents(by_round) == {1: ["0", "1"], 2: ["2", "3"], 3: ["4"]}
+
+
+def test_a_single_round_run_fires_every_event_in_round_one():
+    by_round, warnings = group_events_by_round([_event("甲"), _event("乙")], total_rounds=1)
+
+    assert warnings == []
+    assert _contents(by_round) == {1: ["甲", "乙"]}
 
 
 def test_empty_or_missing_list_is_a_no_op():
@@ -22,53 +50,36 @@ def test_empty_or_missing_list_is_a_no_op():
         assert warnings == []
 
 
-def test_integral_numeric_strings_and_floats_are_accepted():
-    by_round, warnings = group_events_by_round(
-        [_event("2", "字符串"), _event(3.0, "浮点")], total_rounds=3
-    )
-
-    assert warnings == []
-    assert [e["content"] for e in by_round[2]] == ["字符串"]
-    assert [e["content"] for e in by_round[3]] == ["浮点"]
-
-
 def test_malformed_events_are_skipped_with_a_warning_and_valid_ones_survive():
     events = [
         "不是对象",
-        {"content": "缺少轮次"},
-        _event(None, "空轮次"),
-        _event("abc", "非数字"),
-        _event(2.5, "非整数"),
-        _event(True, "布尔值"),
-        _event(1, ""),
-        _event(1, "   "),
-        {"round": 1, "content": None},
-        _event(1, "有效"),
+        _event(""),
+        _event("   "),
+        {"content": None},
+        {"round": 1},
+        _event("有效"),
     ]
 
-    by_round, warnings = group_events_by_round(events, total_rounds=3)
+    by_round, warnings = group_events_by_round(events, total_rounds=4)
 
-    assert [e["content"] for e in by_round[1]] == ["有效"]
-    assert sum(len(v) for v in by_round.values()) == 1
-    assert len(warnings) == 9
+    assert _contents(by_round) == {2: ["有效"]}
+    assert len(warnings) == 5
 
 
 def test_non_list_value_is_ignored_with_a_warning():
-    by_round, warnings = group_events_by_round({"round": 1, "content": "x"}, total_rounds=3)
+    by_round, warnings = group_events_by_round({"content": "x"}, total_rounds=3)
 
     assert by_round == {}
     assert len(warnings) == 1
 
 
-def test_out_of_range_rounds_are_dropped_with_one_explicit_warning():
-    events = [_event(0, "零"), _event(-1, "负数"), _event(4, "超出"), _event(4, "超出2"), _event(3, "边界")]
+def test_a_run_with_no_rounds_warns_that_events_will_not_fire():
+    for total_rounds in (0, -1):
+        by_round, warnings = group_events_by_round([_event("甲"), _event("乙")], total_rounds=total_rounds)
 
-    by_round, warnings = group_events_by_round(events, total_rounds=3)
-
-    assert list(by_round) == [3]
-    assert len(warnings) == 1
-    assert "4 条" in warnings[0]
-    assert "[-1, 0, 4]" in warnings[0]
+        assert by_round == {}
+        assert len(warnings) == 1
+        assert "2 条" in warnings[0]
 
 
 class _Agent:

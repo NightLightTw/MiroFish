@@ -26,15 +26,13 @@ def test_assign_agents_resolves_poster_type_for_initial_posts_and_scheduled_even
 
     event_config = EventConfig(
         initial_posts=[{"content": "初始帖子", "poster_type": "Official"}],
-        scheduled_events=[{"round": 2, "content": "定时事件", "poster_type": "MediaOutlet"}],
+        scheduled_events=[{"content": "定时事件", "poster_type": "MediaOutlet"}],
     )
 
     updated = generator._assign_initial_post_agents(event_config, agents)
 
     assert updated.initial_posts[0]["poster_agent_id"] == 0
     assert updated.scheduled_events[0]["poster_agent_id"] == 1
-    # 定时事件需保留其轮次信息
-    assert updated.scheduled_events[0]["round"] == 2
 
 
 def test_anti_repetition_carries_across_both_lists():
@@ -43,7 +41,7 @@ def test_anti_repetition_carries_across_both_lists():
 
     event_config = EventConfig(
         initial_posts=[{"content": "第一帖", "poster_type": "Official"}],
-        scheduled_events=[{"round": 2, "content": "第二帖", "poster_type": "Official"}],
+        scheduled_events=[{"content": "第二帖", "poster_type": "Official"}],
     )
 
     updated = generator._assign_initial_post_agents(event_config, agents)

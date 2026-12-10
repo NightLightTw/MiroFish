@@ -302,10 +302,7 @@ class SimulationConfigGenerator:
         
         # ========== 步骤2: 生成事件配置 ==========
         report_progress(2, t('progress.generatingEventConfig'))
-        event_config_result = self._generate_event_config(
-            context, simulation_requirement, entities,
-            total_rounds=(time_config.total_simulation_hours * 60) // time_config.minutes_per_round,
-        )
+        event_config_result = self._generate_event_config(context, simulation_requirement, entities)
         event_config = self._parse_event_config(event_config_result)
         reasoning_parts.append(f"{t('progress.eventConfigLabel')}: {event_config_result.get('reasoning', t('common.success'))}")
         
@@ -653,12 +650,8 @@ class SimulationConfigGenerator:
         context: str, 
         simulation_requirement: str,
         entities: List[EntityNode],
-        total_rounds: Optional[int] = None
     ) -> Dict[str, Any]:
         """生成事件配置"""
-
-        # Without the real round count the LLM guesses, and the runner drops out-of-range events.
-        max_round_text = f"第{total_rounds}轮" if total_rounds else "最大轮次"
 
         # 获取可用的实体类型列表，供 LLM 参考
         entity_types_available = list(set(
@@ -701,7 +694,7 @@ class SimulationConfigGenerator:
 - 描述舆论发展方向
 - 设计初始帖子内容，**每个帖子必须指定 poster_type（发布者类型）和 poster_name（发布者名称）**
 - 帖子内容若写的是某个具体人物的背景或立场，poster_name 必须是那个人物，不能写成同类型的其他人
-- 设计若干需要在模拟中途发布的定时事件（scheduled_events），同样指定 poster_type 和 poster_name，**每个事件的 round 必须落在模拟轮次范围内（不早于第1轮，不晚于{max_round_text}）**
+- 设计若干需要在模拟中途发布的定时事件（scheduled_events），同样指定 poster_type 和 poster_name，**按发生先后排列**（程序会按这个顺序把它们均匀排进实际模拟轮次，不需要写轮次）
 
 **重要**: poster_type 必须从上面的"可用实体类型"中选择，这样初始帖子才能分配给合适的 Agent 发布。
 例如：官方声明应由 Official/University 类型发布，新闻由 MediaOutlet 发布，学生观点由 Student 发布。
@@ -715,7 +708,7 @@ class SimulationConfigGenerator:
         ...
     ],
     "scheduled_events": [
-        {{"round": <轮次编号>, "content": "帖子内容", "poster_type": "实体类型（必须从可用类型中选择）", "poster_name": "发布者名称（必须从可发帖的 Agent 中原样选择）"}},
+        {{"content": "帖子内容", "poster_type": "实体类型（必须从可用类型中选择）", "poster_name": "发布者名称（必须从可发帖的 Agent 中原样选择）"}},
         ...
     ],
     "reasoning": "<简要说明>"
@@ -741,7 +734,7 @@ class SimulationConfigGenerator:
         """解析事件配置结果"""
         return EventConfig(
             initial_posts=result.get("initial_posts", []),
-            # The runner validates rounds and content; here only drop what would crash agent assignment.
+            # The runner validates content and places events by order; here only drop what would crash agent assignment.
             scheduled_events=[e for e in result.get("scheduled_events") or [] if isinstance(e, dict)],
             hot_topics=result.get("hot_topics", []),
             narrative_direction=result.get("narrative_direction", "")
@@ -836,10 +829,6 @@ class SimulationConfigGenerator:
                 "poster_name": post.get("poster_name"),
                 "poster_agent_id": matched_agent_id
             }
-            # 定时事件需保留其轮次信息
-            if "round" in post:
-                updated_post["round"] = post["round"]
-
             updated_posts.append(updated_post)
 
             logger.info(f"帖子分配: poster_type='{poster_type}' -> agent_id={matched_agent_id}")

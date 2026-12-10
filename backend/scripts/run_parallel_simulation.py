@@ -1232,7 +1232,7 @@ async def run_twitter_simulation(
         if total_rounds < original_rounds:
             log_info(f"轮数已截断: {original_rounds} -> {total_rounds} (max_rounds={max_rounds})")
     
-    # 读取定时事件并按轮次分组（轮次为 1 基：第 1 轮对应首个循环迭代）
+    # 按列表顺序把定时事件均匀排进实际轮次（轮次为 1 基：第 1 轮对应首个循环迭代）
     events_by_round, event_warnings = group_events_by_round(
         event_config.get("scheduled_events", []), total_rounds
     )
@@ -1476,7 +1476,7 @@ async def run_reddit_simulation(
         if total_rounds < original_rounds:
             log_info(f"轮数已截断: {original_rounds} -> {total_rounds} (max_rounds={max_rounds})")
     
-    # 读取定时事件并按轮次分组（轮次为 1 基：第 1 轮对应首个循环迭代）
+    # 按列表顺序把定时事件均匀排进实际轮次（轮次为 1 基：第 1 轮对应首个循环迭代）
     events_by_round, event_warnings = group_events_by_round(
         event_config.get("scheduled_events", []), total_rounds
     )
