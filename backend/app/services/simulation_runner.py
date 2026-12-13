@@ -1558,6 +1558,7 @@ class SimulationRunner:
         - twitter_simulation.db（模拟数据库）
         - reddit_simulation.db（模拟数据库）
         - env_status.json（环境状态）
+        - referee_state.json（裁判结算结果）
         
         注意：不会删除配置文件（simulation_config.json）和 profile 文件
         
@@ -1589,6 +1590,7 @@ class SimulationRunner:
             "twitter_simulation.db",  # Twitter 平台数据库
             "reddit_simulation.db",   # Reddit 平台数据库
             "env_status.json",        # 环境状态文件
+            "referee_state.json",     # 裁判结算结果（referee.json 是开关，保留）
         ]
         
         # 要删除的目录列表（包含动作日志）

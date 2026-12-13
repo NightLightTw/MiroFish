@@ -158,6 +158,7 @@ def init_logging_for_simulation(simulation_dir: str):
 from action_logger import SimulationLogManager, PlatformActionLogger
 from app.utils.cost_tracker import install_for_simulation
 from scheduled_events import build_post_actions, group_events_by_round
+from referee import Referee, load_config as load_referee_config
 
 try:
     from camel.models import ModelFactory
@@ -1095,6 +1096,49 @@ def get_active_agents_for_round(
     return active_agents
 
 
+async def settle_round(
+    referee: Optional[Referee],
+    round_num: int,
+    total_rounds: int,
+    env,
+    agent_names: Dict[int, str],
+    dead: set,
+    db_path: str,
+    last_rowid: int,
+    action_logger: Optional[PlatformActionLogger],
+) -> Tuple[int, int]:
+    """Post the referee's narrations for this round and retire the dead. Returns (logged actions, last_rowid)."""
+    settlement = await referee.checkpoint(round_num, total_rounds) if referee else None
+    if not settlement or not settlement.narrations:
+        return 0, last_rowid
+    posts = []
+    for name, text in settlement.narrations:
+        ids = referee.agent_ids(name, agent_names)
+        posts.append({"poster_agent_id": ids[0] if ids else min(agent_names, default=0), "content": text})
+    event_actions, _, _ = build_post_actions(
+        posts,
+        env.agent_graph.get_agent,
+        lambda content: ManualAction(action_type=ActionType.CREATE_POST, action_args={"content": content}),
+    )
+    count = 0
+    if event_actions:
+        await env.step(event_actions)
+        db_actions, last_rowid = fetch_new_actions_from_db(db_path, last_rowid, agent_names)
+        for a in db_actions:
+            if action_logger:
+                action_logger.log_action(
+                    round_num=round_num,
+                    agent_id=a['agent_id'],
+                    agent_name=a['agent_name'],
+                    action_type=a['action_type'],
+                    action_args=a['action_args'],
+                )
+                count += 1
+    for name in settlement.dead_names:
+        dead.update(referee.agent_ids(name, agent_names))
+    return count, last_rowid
+
+
 class PlatformSimulation:
     """平台模拟结果容器"""
     def __init__(self):
@@ -1108,7 +1152,8 @@ async def run_twitter_simulation(
     simulation_dir: str,
     action_logger: Optional[PlatformActionLogger] = None,
     main_logger: Optional[SimulationLogManager] = None,
-    max_rounds: Optional[int] = None
+    max_rounds: Optional[int] = None,
+    referee: Optional[Referee] = None
 ) -> PlatformSimulation:
     """运行Twitter模拟
     
@@ -1239,6 +1284,7 @@ async def run_twitter_simulation(
     for warning in event_warnings:
         log_info(f"警告: {warning}")
     
+    dead: set = set()
     start_time = datetime.now()
     
     for round_num in range(total_rounds):
@@ -1255,6 +1301,7 @@ async def run_twitter_simulation(
         active_agents = get_active_agents_for_round(
             result.env, config, simulated_hour, round_num
         )
+        active_agents = [(i, a) for i, a in active_agents if i not in dead]
         
         # 无论是否有活跃agent，都记录round开始
         if action_logger:
@@ -1297,6 +1344,12 @@ async def run_twitter_simulation(
         
         if not active_agents:
             # 没有活跃agent时也记录round结束（只包含本轮定时事件的动作数）
+            settled, last_rowid = await settle_round(
+                referee, round_num + 1, total_rounds, result.env, agent_names,
+                dead, db_path, last_rowid, action_logger
+            )
+            total_actions += settled
+            round_action_count += settled
             if action_logger:
                 action_logger.log_round_end(round_num + 1, round_action_count)
             continue
@@ -1320,6 +1373,13 @@ async def run_twitter_simulation(
                 )
                 total_actions += 1
                 round_action_count += 1
+        
+        settled, last_rowid = await settle_round(
+            referee, round_num + 1, total_rounds, result.env, agent_names,
+            dead, db_path, last_rowid, action_logger
+        )
+        total_actions += settled
+        round_action_count += settled
         
         if action_logger:
             action_logger.log_round_end(round_num + 1, round_action_count)
@@ -1345,7 +1405,8 @@ async def run_reddit_simulation(
     simulation_dir: str,
     action_logger: Optional[PlatformActionLogger] = None,
     main_logger: Optional[SimulationLogManager] = None,
-    max_rounds: Optional[int] = None
+    max_rounds: Optional[int] = None,
+    referee: Optional[Referee] = None
 ) -> PlatformSimulation:
     """运行Reddit模拟
     
@@ -1483,6 +1544,7 @@ async def run_reddit_simulation(
     for warning in event_warnings:
         log_info(f"警告: {warning}")
     
+    dead: set = set()
     start_time = datetime.now()
     
     for round_num in range(total_rounds):
@@ -1499,6 +1561,7 @@ async def run_reddit_simulation(
         active_agents = get_active_agents_for_round(
             result.env, config, simulated_hour, round_num
         )
+        active_agents = [(i, a) for i, a in active_agents if i not in dead]
         
         # 无论是否有活跃agent，都记录round开始
         if action_logger:
@@ -1541,6 +1604,12 @@ async def run_reddit_simulation(
         
         if not active_agents:
             # 没有活跃agent时也记录round结束（只包含本轮定时事件的动作数）
+            settled, last_rowid = await settle_round(
+                referee, round_num + 1, total_rounds, result.env, agent_names,
+                dead, db_path, last_rowid, action_logger
+            )
+            total_actions += settled
+            round_action_count += settled
             if action_logger:
                 action_logger.log_round_end(round_num + 1, round_action_count)
             continue
@@ -1564,6 +1633,13 @@ async def run_reddit_simulation(
                 )
                 total_actions += 1
                 round_action_count += 1
+        
+        settled, last_rowid = await settle_round(
+            referee, round_num + 1, total_rounds, result.env, agent_names,
+            dead, db_path, last_rowid, action_logger
+        )
+        total_actions += settled
+        round_action_count += settled
         
         if action_logger:
             action_logger.log_round_end(round_num + 1, round_action_count)
@@ -1673,15 +1749,20 @@ async def main():
     twitter_result: Optional[PlatformSimulation] = None
     reddit_result: Optional[PlatformSimulation] = None
     
+    referee_config = load_referee_config(simulation_dir)
+    referee = Referee(
+        referee_config, simulation_dir, 1 if args.twitter_only or args.reddit_only else 2
+    ) if referee_config else None
+    
     if args.twitter_only:
-        twitter_result = await run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds)
+        twitter_result = await run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds, referee)
     elif args.reddit_only:
-        reddit_result = await run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds)
+        reddit_result = await run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds, referee)
     else:
         # 并行运行（每个平台使用独立的日志记录器）
         results = await asyncio.gather(
-            run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds),
-            run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds),
+            run_twitter_simulation(config, simulation_dir, twitter_logger, log_manager, args.max_rounds, referee),
+            run_reddit_simulation(config, simulation_dir, reddit_logger, log_manager, args.max_rounds, referee),
         )
         twitter_result, reddit_result = results
     
